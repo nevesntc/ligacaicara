@@ -1,0 +1,229 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { redirect, unstable_rethrow } from "next/navigation";
+import { z } from "zod";
+import type { FormState } from "@/components/ui/form-message";
+import { requireAdmin } from "@/lib/auth/guards";
+import { BRACKET_SIZES, type BracketSize } from "@/lib/domain/bracket";
+import * as catalog from "@/lib/services/admin-catalog";
+import * as competition from "@/lib/services/competition";
+import { DomainError } from "@/lib/services/errors";
+import { setRegistrationStatusByAdmin, syncPaymentFromMercadoPago } from "@/lib/services/registrations";
+import { firstError, intWithDefault, optionalInt, uuidSchema } from "@/lib/validation";
+
+/**
+ * Toda ação do painel passa por aqui: exige admin, valida a entrada com zod,
+ * converte erros de regra em mensagem e atualiza as telas.
+ */
+function adminAction<S extends z.ZodType>(schema: S, handler: (data: z.infer<S>) => Promise<string | void>) {
+  return async (_prev: FormState, formData: FormData): Promise<FormState> => {
+    await requireAdmin();
+    const parsed = schema.safeParse(Object.fromEntries(formData));
+    if (!parsed.success) return { message: firstError(parsed.error) };
+    try {
+      const message = await handler(parsed.data);
+      revalidatePath("/", "layout");
+      return { ok: true, message: message || "Salvo!" };
+    } catch (error) {
+      unstable_rethrow(error);
+      if (error instanceof DomainError) return { message: error.message };
+      console.error("[admin]", error);
+      return { message: "Erro inesperado. Tente novamente." };
+    }
+  };
+}
+
+const text = (max: number) => z.string().trim().max(max);
+const nullableText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .optional()
+    .transform((v) => (v ? v : null));
+const nullableUuid = z
+  .string()
+  .optional()
+  .transform((v) => (v ? v : null))
+  .pipe(z.string().uuid().nullable());
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data inválida.");
+const checkbox = z
+  .string()
+  .optional()
+  .transform((v) => v === "on");
+
+/* ─── Evento e categorias ──────────────────────────────────────── */
+
+export const saveTournamentAction = adminAction(
+  z.object({
+    id: uuidSchema,
+    name: text(80).min(3),
+    location: text(120).min(2),
+    city: text(80).min(2),
+    startsOn: isoDate,
+    endsOn: isoDate,
+    description: nullableText(500),
+  }),
+  async ({ id, ...data }) => catalog.updateTournament(id, data),
+);
+
+const categoryFields = {
+  name: text(60).min(2, "Informe o nome."),
+  day: isoDate,
+  startTime: z.string().regex(/^\d{2}:\d{2}$/, "Horário inválido."),
+  status: z.enum(["upcoming", "in_progress", "finished"]),
+  price: z
+    .string()
+    .transform((v) => Math.round(Number(v.replace(/\./g, "").replace(",", ".")) * 100))
+    .refine((v) => Number.isFinite(v) && v >= 0 && v <= 10_000_00, "Valor inválido."),
+  pointsToWin: z.coerce.number().int().min(1).max(50),
+  maxPairs: optionalInt(2, 256),
+  registrationOpen: checkbox,
+  sortOrder: intWithDefault(0, 99),
+};
+
+export const createCategoryAction = adminAction(
+  z.object({ tournamentId: uuidSchema, ...categoryFields }),
+  async ({ price, ...data }) => catalog.createCategory({ ...data, priceCents: price }),
+);
+
+export const updateCategoryAction = adminAction(z.object({ id: uuidSchema, ...categoryFields }), async ({ id, price, ...data }) =>
+  catalog.updateCategory(id, { ...data, priceCents: price }),
+);
+
+export const deleteCategoryAction = adminAction(z.object({ id: uuidSchema }), async ({ id }) => {
+  await catalog.deleteCategory(id);
+  revalidatePath("/", "layout");
+  redirect("/admin/evento");
+});
+
+/* ─── Inscrições ───────────────────────────────────────────────── */
+
+export const setRegistrationStatusAction = adminAction(
+  z.object({ registrationId: uuidSchema, status: z.enum(["pending", "paid", "cancelled"]) }),
+  async ({ registrationId, status }) => setRegistrationStatusByAdmin(registrationId, status),
+);
+
+export const resyncPaymentAction = adminAction(z.object({ paymentId: z.string().regex(/^\d+$/) }), async ({ paymentId }) => {
+  const result = await syncPaymentFromMercadoPago(paymentId);
+  return result ? `Status atualizado: ${result.status}` : "Pagamento não corresponde a nenhuma inscrição.";
+});
+
+/* ─── Duplas ───────────────────────────────────────────────────── */
+
+export const createPairAction = adminAction(
+  z.object({
+    categoryId: uuidSchema,
+    player1RegistrationId: nullableUuid,
+    player2RegistrationId: nullableUuid,
+    name: nullableText(80),
+    seed: nullableText(6),
+  }),
+  async (data) => {
+    await competition.createPair(data);
+    return "Dupla criada.";
+  },
+);
+
+export const updatePairAction = adminAction(
+  z.object({
+    pairId: uuidSchema,
+    name: text(80),
+    seed: nullableText(6),
+    groupId: nullableUuid,
+    finalPositionOverride: optionalInt(1, 256),
+    finalLabelOverride: nullableText(60),
+  }),
+  async ({ pairId, ...data }) => competition.updatePair(pairId, data),
+);
+
+export const deletePairAction = adminAction(z.object({ pairId: uuidSchema }), async ({ pairId }) => {
+  await competition.deletePair(pairId);
+  return "Dupla removida.";
+});
+
+/* ─── Grupos ───────────────────────────────────────────────────── */
+
+export const createGroupAction = adminAction(z.object({ categoryId: uuidSchema, name: text(4).min(1) }), async ({ categoryId, name }) =>
+  competition.createGroup(categoryId, name),
+);
+
+export const deleteGroupAction = adminAction(z.object({ groupId: uuidSchema }), async ({ groupId }) => {
+  await competition.deleteGroup(groupId);
+  return "Grupo removido.";
+});
+
+export const distributePairsAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) => {
+  await competition.distributePairsIntoGroups(categoryId);
+  return "Duplas distribuídas nos grupos.";
+});
+
+export const generateGroupMatchesAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) => {
+  await competition.generateGroupMatches(categoryId);
+  return "Jogos da fase de grupos gerados.";
+});
+
+export const saveAdjustmentAction = adminAction(
+  z.object({
+    pairId: uuidSchema,
+    positionOverride: optionalInt(1, 64),
+    winsAdjust: intWithDefault(),
+    lossesAdjust: intWithDefault(),
+    pointsForAdjust: intWithDefault(-9999, 9999),
+    pointsAgainstAdjust: intWithDefault(-9999, 9999),
+    note: nullableText(60),
+  }),
+  async ({ pairId, ...data }) => competition.saveStandingAdjustment(pairId, data),
+);
+
+/* ─── Mata-mata e jogos ────────────────────────────────────────── */
+
+export const generateBracketAction = adminAction(
+  z.object({
+    categoryId: uuidSchema,
+    size: z.coerce.number().refine((n): n is BracketSize => BRACKET_SIZES.includes(n as BracketSize), "Tamanho inválido."),
+    thirdPlace: checkbox,
+  }),
+  async ({ categoryId, size, thirdPlace }) => {
+    await competition.generateBracket(categoryId, size as BracketSize, thirdPlace);
+    return "Chaveamento criado.";
+  },
+);
+
+export const fillBracketAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) => {
+  await competition.fillBracketFromGroups(categoryId);
+  return "Classificados colocados no mata-mata.";
+});
+
+export const updateMatchAction = adminAction(
+  z.object({
+    matchId: uuidSchema,
+    pairAId: nullableUuid,
+    pairBId: nullableUuid,
+    scoreA: optionalInt(0, 99),
+    scoreB: optionalInt(0, 99),
+    winner: z.enum(["auto", "a", "b", "none"]),
+    status: z.enum(["scheduled", "live", "finished"]),
+    scheduledTime: nullableText(10),
+    court: nullableText(10),
+  }),
+  async ({ matchId, ...data }) => competition.updateMatch(matchId, data),
+);
+
+export const createMatchAction = adminAction(
+  z.object({
+    categoryId: uuidSchema,
+    phase: z.enum(["group", "round_of_16", "quarterfinal", "semifinal", "third_place", "final"]),
+    groupId: nullableUuid,
+  }),
+  async ({ categoryId, phase, groupId }) => {
+    await competition.createMatch(categoryId, phase, groupId);
+    return "Jogo criado.";
+  },
+);
+
+export const deleteMatchAction = adminAction(z.object({ matchId: uuidSchema }), async ({ matchId }) => {
+  await competition.deleteMatch(matchId);
+  return "Jogo removido.";
+});

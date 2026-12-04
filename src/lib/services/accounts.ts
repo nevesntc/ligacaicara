@@ -1,0 +1,143 @@
+import "server-only";
+import { eq } from "drizzle-orm";
+import { db } from "@/lib/db/client";
+import { categories, registrations, users, type User } from "@/lib/db/schema";
+import { getDummyHash, hashPassword, verifyPassword } from "@/lib/auth/password";
+import { destroyAllSessions } from "@/lib/auth/session";
+import { DomainError } from "./errors";
+
+/** Versão do termo de privacidade aceito no cadastro (mude ao alterar a política). */
+export const LGPD_CONSENT_VERSION = "2026-12-v1";
+
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_MINUTES = 15;
+
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+export async function registerParticipant(input: {
+  name: string;
+  email: string;
+  phone: string | null;
+  password: string;
+}): Promise<User> {
+  const email = normalizeEmail(input.email);
+  const [existing] = await db().select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+  if (existing) throw new DomainError("Já existe uma conta com este e-mail.");
+
+  const [user] = await db()
+    .insert(users)
+    .values({
+      name: input.name.trim(),
+      email,
+      phone: input.phone?.trim() || null,
+      passwordHash: await hashPassword(input.password),
+      role: "participant",
+      lgpdConsentAt: new Date(),
+      lgpdConsentVersion: LGPD_CONSENT_VERSION,
+    })
+    .returning();
+  return user;
+}
+
+/**
+ * Confere e-mail e senha. Bloqueia a conta por alguns minutos após várias falhas.
+ * A mensagem de erro é sempre a mesma para não revelar quais e-mails existem.
+ */
+export async function authenticate(emailInput: string, password: string): Promise<User> {
+  const email = normalizeEmail(emailInput);
+  const [user] = await db().select().from(users).where(eq(users.email, email)).limit(1);
+
+  if (!user) {
+    await verifyPassword(password, await getDummyHash());
+    throw new DomainError("E-mail ou senha incorretos.");
+  }
+  if (user.lockedUntil && user.lockedUntil > new Date()) {
+    throw new DomainError("Muitas tentativas. Tente novamente em alguns minutos.");
+  }
+
+  const ok = await verifyPassword(password, user.passwordHash);
+  if (!ok) {
+    const attempts = user.failedLoginAttempts + 1;
+    const lock = attempts >= MAX_FAILED_ATTEMPTS;
+    await db()
+      .update(users)
+      .set({
+        failedLoginAttempts: lock ? 0 : attempts,
+        lockedUntil: lock ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null,
+      })
+      .where(eq(users.id, user.id));
+    throw new DomainError("E-mail ou senha incorretos.");
+  }
+
+  if (user.failedLoginAttempts > 0 || user.lockedUntil) {
+    await db().update(users).set({ failedLoginAttempts: 0, lockedUntil: null }).where(eq(users.id, user.id));
+  }
+  return user;
+}
+
+export async function getUser(userId: string): Promise<User | null> {
+  const [user] = await db().select().from(users).where(eq(users.id, userId)).limit(1);
+  return user ?? null;
+}
+
+export async function updateProfile(userId: string, data: { name: string; phone: string | null }): Promise<void> {
+  await db().update(users).set({ name: data.name.trim(), phone: data.phone?.trim() || null }).where(eq(users.id, userId));
+}
+
+export async function changePassword(userId: string, current: string, next: string): Promise<void> {
+  const user = await getUser(userId);
+  if (!user || !(await verifyPassword(current, user.passwordHash))) throw new DomainError("Senha atual incorreta.");
+  await db().update(users).set({ passwordHash: await hashPassword(next) }).where(eq(users.id, userId));
+  await destroyAllSessions(userId);
+}
+
+/** LGPD: portabilidade — todos os dados pessoais do titular em JSON. */
+export async function exportUserData(userId: string) {
+  const user = await getUser(userId);
+  if (!user) return null;
+  const regs = await db()
+    .select({
+      categoria: categories.name,
+      status: registrations.status,
+      valorCentavos: registrations.amountCents,
+      parceiro: registrations.partnerName,
+      pagoEm: registrations.paidAt,
+      criadoEm: registrations.createdAt,
+    })
+    .from(registrations)
+    .innerJoin(categories, eq(categories.id, registrations.categoryId))
+    .where(eq(registrations.userId, userId));
+  return {
+    titular: { nome: user.name, email: user.email, telefone: user.phone, criadoEm: user.createdAt },
+    consentimento: { aceitoEm: user.lgpdConsentAt, versao: user.lgpdConsentVersion },
+    inscricoes: regs,
+  };
+}
+
+/**
+ * LGPD: eliminação. Sem pagamentos confirmados, a conta é apagada.
+ * Com pagamentos, os dados pessoais são anonimizados e o registro financeiro
+ * é mantido (obrigação legal/contábil), sem vínculo identificável.
+ */
+export async function deleteAccount(userId: string): Promise<void> {
+  const user = await getUser(userId);
+  if (!user) return;
+  if (user.role === "admin") throw new DomainError("Contas de administrador não podem ser excluídas por aqui.");
+
+  const paid = await db().select({ id: registrations.id, status: registrations.status }).from(registrations).where(eq(registrations.userId, userId));
+  await destroyAllSessions(userId);
+
+  if (!paid.some((r) => r.status === "paid")) {
+    await db().delete(users).where(eq(users.id, userId));
+    return;
+  }
+  await db()
+    .update(users)
+    .set({
+      name: "Titular removido",
+      email: `removido+${userId}@anonimo.invalid`,
+      phone: null,
+      passwordHash: "disabled",
+    })
+    .where(eq(users.id, userId));
+}

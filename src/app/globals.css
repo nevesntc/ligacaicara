@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+/* Paleta tirada do escudo da Liga Caiçara */
+@theme {
+  --color-abyss: #04122b;
+  --color-navy-950: #061a3d;
+  --color-navy-900: #0b2a5b;
+  --color-navy-800: #12387a;
+  --color-navy-700: #1b4c9a;
+  --color-ocean: #0a84c6;
+  --color-sky: #bfe3fa;
+  --color-sand: #fdefa0;
+  --color-ball: #f7e91b;
+  --color-gold: #c9a04a;
+  --color-win: #f7e91b;
+
+  --font-sans: var(--font-barlow), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-barlow-condensed), var(--font-barlow), ui-sans-serif, sans-serif;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  background-color: var(--color-abyss);
+}
+
+body {
+  background-color: var(--color-abyss);
+  background-image:
+    radial-gradient(1200px 500px at 50% -200px, rgba(10, 132, 198, 0.28), transparent 70%),
+    radial-gradient(800px 400px at 100% 0%, rgba(201, 160, 74, 0.08), transparent 60%);
+  background-repeat: no-repeat;
+  color: #e8f1fb;
+  font-family: var(--font-sans);
+}
+
+/* Utilitários do projeto */
+@utility card {
+  border-radius: 1rem;
+  border: 1px solid rgb(191 227 250 / 0.1);
+  background: linear-gradient(180deg, rgb(18 56 122 / 0.45), rgb(11 42 91 / 0.35));
+  backdrop-filter: blur(6px);
+}
+
+@utility display {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+}
+
+@utility input {
+  width: 100%;
+  border-radius: 0.75rem;
+  border: 1px solid rgb(191 227 250 / 0.18);
+  background: rgb(4 18 43 / 0.7);
+  padding: 0.65rem 0.85rem;
+  font-size: 1rem;
+  color: white;
+  outline: none;
+  &:focus {
+    border-color: var(--color-ball);
+    box-shadow: 0 0 0 3px rgb(247 233 27 / 0.2);
+  }
+}
+
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  border-radius: 0.75rem;
+  padding: 0.6rem 1.1rem;
+  font-weight: 700;
+  transition: transform 0.1s, background 0.15s, opacity 0.15s;
+  &:active {
+    transform: scale(0.98);
+  }
+  &:disabled {
+    opacity: 0.5;
+    pointer-events: none;
+  }
+}
+
+@utility btn-primary {
+  background: var(--color-ball);
+  color: var(--color-navy-950);
+  &:hover {
+    background: #fff35a;
+  }
+}
+
+@utility btn-ghost {
+  border: 1px solid rgb(191 227 250 / 0.2);
+  background: rgb(4 18 43 / 0.5);
+  color: white;
+  &:hover {
+    background: rgb(27 76 154 / 0.5);
+  }
+}
+
+@utility btn-danger {
+  border: 1px solid rgb(248 113 113 / 0.4);
+  background: rgb(127 29 29 / 0.35);
+  color: #fecaca;
+  &:hover {
+    background: rgb(153 27 27 / 0.55);
+  }
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}

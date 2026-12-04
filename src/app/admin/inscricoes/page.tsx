@@ -1,0 +1,112 @@
+import type { Metadata } from "next";
+import { ActionForm } from "@/components/ui/action-form";
+import { PillTabs } from "@/components/ui/pill-tabs";
+import { RegistrationStatusBadge } from "@/components/ui/status-badge";
+import { SubmitButton } from "@/components/ui/submit-button";
+import type { RegistrationStatus } from "@/lib/db/schema";
+import { formatDateTime, formatMoney } from "@/lib/format";
+import { listCategories } from "@/lib/services/catalog";
+import { listRegistrationsForAdmin } from "@/lib/services/registrations";
+import { firstParam, withParams } from "@/lib/url";
+import { resyncPaymentAction, setRegistrationStatusAction } from "../actions";
+
+export const metadata: Metadata = { title: "Inscrições" };
+
+const STATUSES: { key?: RegistrationStatus; label: string }[] = [
+  { label: "Todas" },
+  { key: "paid", label: "Pagas" },
+  { key: "pending", label: "Pendentes" },
+  { key: "cancelled", label: "Canceladas" },
+];
+
+export default async function AdminRegistrationsPage({ searchParams }: PageProps<"/admin/inscricoes">) {
+  const sp = await searchParams;
+  const categories = await listCategories();
+  const categoria = firstParam(sp.categoria);
+  const statusParam = firstParam(sp.status);
+  const status = STATUSES.find((s) => s.key === statusParam)?.key;
+  const categoryId = categories.find((c) => c.id === categoria)?.id;
+  const regs = await listRegistrationsForAdmin({ categoryId, status });
+  const filters = { categoria: categoryId, status };
+
+  return (
+    <div className="space-y-5">
+      <h1 className="display text-4xl text-white">Inscrições</h1>
+      <div className="space-y-2">
+        <PillTabs
+          size="sm"
+          label="Filtrar por situação"
+          items={STATUSES.map((s) => ({ href: withParams("/admin/inscricoes", filters, { status: s.key }), label: s.label, active: status === s.key }))}
+        />
+        <PillTabs
+          size="sm"
+          label="Filtrar por categoria"
+          items={[
+            { href: withParams("/admin/inscricoes", filters, { categoria: undefined }), label: "Todas as categorias", active: !categoryId },
+            ...categories.map((c) => ({ href: withParams("/admin/inscricoes", filters, { categoria: c.id }), label: c.name, active: c.id === categoryId })),
+          ]}
+        />
+      </div>
+      <p className="text-sm text-sky/70">{regs.length} inscrição(ões)</p>
+
+      <ul className="space-y-2">
+        {regs.map((r) => (
+          <li key={r.id} className="card flex flex-col gap-3 p-4 md:flex-row md:items-center">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="flex flex-wrap items-center gap-2 font-bold text-white">
+                {r.userName} <RegistrationStatusBadge status={r.status} />
+                {r.paidManually && <span className="text-[11px] text-sky/60">(baixa manual)</span>}
+              </p>
+              <p className="truncate text-sm text-sky/70">
+                {r.userEmail} {r.userPhone && `· ${r.userPhone}`}
+              </p>
+              <p className="text-sm text-sky/70">
+                {r.categoryName} · {formatMoney(r.amountCents)} {r.partnerName && `· parceiro(a): ${r.partnerName}`}
+              </p>
+              <p className="text-xs text-sky/50">
+                Inscrito em {formatDateTime(r.createdAt)}
+                {r.paidAt && ` · pago em ${formatDateTime(r.paidAt)}`}
+                {r.mpPaymentId && ` · MP #${r.mpPaymentId} (${r.mpStatus})`}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {r.mpPaymentId && (
+                <ActionForm action={resyncPaymentAction}>
+                  <input type="hidden" name="paymentId" value={r.mpPaymentId} />
+                  <SubmitButton className="btn btn-ghost text-xs" pendingText="Consultando...">
+                    Consultar Mercado Pago
+                  </SubmitButton>
+                </ActionForm>
+              )}
+              {r.status !== "paid" && (
+                <ActionForm action={setRegistrationStatusAction}>
+                  <input type="hidden" name="registrationId" value={r.id} />
+                  <input type="hidden" name="status" value="paid" />
+                  <SubmitButton className="btn btn-ghost text-xs" confirm={`Confirmar pagamento manual de ${r.userName}?`}>
+                    Marcar como pago
+                  </SubmitButton>
+                </ActionForm>
+              )}
+              {r.status !== "cancelled" && (
+                <ActionForm action={setRegistrationStatusAction}>
+                  <input type="hidden" name="registrationId" value={r.id} />
+                  <input type="hidden" name="status" value="cancelled" />
+                  <SubmitButton className="btn btn-danger text-xs" confirm={`Cancelar a inscrição de ${r.userName}?`}>
+                    Cancelar
+                  </SubmitButton>
+                </ActionForm>
+              )}
+              {r.status === "cancelled" && (
+                <ActionForm action={setRegistrationStatusAction}>
+                  <input type="hidden" name="registrationId" value={r.id} />
+                  <input type="hidden" name="status" value="pending" />
+                  <SubmitButton className="btn btn-ghost text-xs">Reabrir</SubmitButton>
+                </ActionForm>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
