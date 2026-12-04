@@ -3,21 +3,21 @@ import { ActionForm } from "@/components/ui/action-form";
 import { PillTabs } from "@/components/ui/pill-tabs";
 import { RegistrationStatusBadge } from "@/components/ui/status-badge";
 import { SubmitButton } from "@/components/ui/submit-button";
-import type { RegistrationStatus } from "@/lib/db/schema";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { listCategories } from "@/lib/services/catalog";
 import { listRegistrationsForAdmin } from "@/lib/services/registrations";
 import { firstParam, withParams } from "@/lib/url";
-import { resyncPaymentAction, setRegistrationStatusAction } from "../actions";
+import { resyncPaymentAction, setRegistrationConfirmedAction, setRegistrationStatusAction } from "../actions";
 
 export const metadata: Metadata = { title: "Inscrições" };
 
-const STATUSES: { key?: RegistrationStatus; label: string }[] = [
-  { label: "Todas" },
-  { key: "paid", label: "Pagas" },
-  { key: "pending", label: "Pendentes" },
+const STATUSES = [
+  { key: undefined, label: "Todas" },
+  { key: "awaiting", label: "Pagas · em confirmação" },
+  { key: "paid", label: "Pagas (todas)" },
+  { key: "pending", label: "Aguardando pagamento" },
   { key: "cancelled", label: "Canceladas" },
-];
+] as const;
 
 export default async function AdminRegistrationsPage({ searchParams }: PageProps<"/admin/inscricoes">) {
   const sp = await searchParams;
@@ -54,15 +54,25 @@ export default async function AdminRegistrationsPage({ searchParams }: PageProps
           <li key={r.id} className="card flex flex-col gap-3 p-4 md:flex-row md:items-center">
             <div className="min-w-0 flex-1 space-y-0.5">
               <p className="flex flex-wrap items-center gap-2 font-bold text-white">
-                {r.userName} <RegistrationStatusBadge status={r.status} />
+                {r.userName} <RegistrationStatusBadge status={r.status} confirmed={r.confirmedAt !== null} />
                 {r.paidManually && <span className="text-[11px] text-sky/60">(baixa manual)</span>}
               </p>
               <p className="truncate text-sm text-sky/70">
                 {r.userEmail} {r.userPhone && `· ${r.userPhone}`}
               </p>
               <p className="text-sm text-sky/70">
-                {r.categoryName} · {formatMoney(r.amountCents)} {r.partnerName && `· parceiro(a): ${r.partnerName}`}
+                {r.categoryName} · {formatMoney(r.amountCents)}
               </p>
+              {(r.partnerName || r.partnerRegisteredName) && (
+                <p className="text-sm text-sky/80">
+                  Quer jogar com <b className="text-white">{r.partnerRegisteredName ?? r.partnerName}</b>{" "}
+                  {r.partnerUserId ? (
+                    <span className="text-xs text-emerald-300">(cadastrado ✓)</span>
+                  ) : (
+                    <span className="text-xs text-amber-300">(só o nome, sem cadastro)</span>
+                  )}
+                </p>
+              )}
               <p className="text-xs text-sky/50">
                 Inscrito em {formatDateTime(r.createdAt)}
                 {r.paidAt && ` · pago em ${formatDateTime(r.paidAt)}`}
@@ -70,6 +80,15 @@ export default async function AdminRegistrationsPage({ searchParams }: PageProps
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {r.status === "paid" && (
+                <ActionForm action={setRegistrationConfirmedAction}>
+                  <input type="hidden" name="registrationId" value={r.id} />
+                  <input type="hidden" name="confirmed" value={r.confirmedAt ? "false" : "true"} />
+                  <SubmitButton className={`btn text-xs ${r.confirmedAt ? "btn-ghost" : "btn-primary"}`}>
+                    {r.confirmedAt ? "Desfazer confirmação" : "Confirmar inscrição"}
+                  </SubmitButton>
+                </ActionForm>
+              )}
               {r.mpPaymentId && (
                 <ActionForm action={resyncPaymentAction}>
                   <input type="hidden" name="paymentId" value={r.mpPaymentId} />

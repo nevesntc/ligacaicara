@@ -1,3 +1,4 @@
+import { PairAvatars } from "@/components/ui/avatar";
 import type { CategoryBoard } from "@/lib/services/board";
 import { Podium } from "./podium";
 
@@ -16,6 +17,7 @@ export function PlacementsList({ board }: { board: CategoryBoard }) {
             className={`card flex items-center gap-3 px-4 py-3 ${p.podium ? "border-ball/50 shadow-[0_0_24px_-12px_rgba(247,233,27,0.8)]" : ""}`}
           >
             <span className="display w-10 text-2xl text-ball">{p.position}º</span>
+            <PairAvatars players={board.players.get(p.pair.id) ?? []} size="md" />
             <span className="min-w-0 flex-1">
               <span className="block truncate font-semibold text-white">{p.pair.name}</span>
               <span className={`display block text-sm ${p.podium ? "text-ball" : "text-sky/60"}`}>{p.label}</span>

@@ -2,6 +2,7 @@ import { relations } from "drizzle-orm";
 import {
   type AnyPgColumn,
   boolean,
+  customType,
   date,
   index,
   integer,
@@ -34,9 +35,23 @@ export const users = pgTable("users", {
   role: userRole("role").notNull().default("participant"),
   lgpdConsentAt: timestamp("lgpd_consent_at", { withTimezone: true }).notNull(),
   lgpdConsentVersion: text("lgpd_consent_version").notNull(),
+  /** Data da última troca de foto (null = sem foto). Também serve para invalidar o cache da imagem. */
+  photoUpdatedAt: timestamp("photo_updated_at", { withTimezone: true }),
   failedLoginAttempts: integer("failed_login_attempts").notNull().default(0),
   lockedUntil: timestamp("locked_until", { withTimezone: true }),
   ...timestamps,
+});
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => "bytea" });
+
+/** Foto de perfil (já redimensionada no navegador, ~256px, poucos KB). Separada para não pesar nas consultas de usuário. */
+export const userPhotos = pgTable("user_photos", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  mimeType: text("mime_type").notNull(),
+  data: bytea("data").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const sessions = pgTable(
@@ -107,13 +122,16 @@ export const registrations = pgTable(
       .references(() => categories.id, { onDelete: "cascade" }),
     status: registrationStatus("status").notNull().default("pending"),
     amountCents: integer("amount_cents").notNull(),
-    /** Nome do parceiro(a) que o atleta indicou (a dupla é montada pelo admin). */
+    /** Parceiro(a) indicado: um atleta cadastrado (partnerUserId) ou só o nome completo digitado. */
+    partnerUserId: uuid("partner_user_id").references(() => users.id, { onDelete: "set null" }),
     partnerName: text("partner_name"),
     mpPreferenceId: text("mp_preference_id"),
     mpPaymentId: text("mp_payment_id"),
     mpStatus: text("mp_status"),
     paidAt: timestamp("paid_at", { withTimezone: true }),
     paidManually: boolean("paid_manually").notNull().default(false),
+    /** Conferência do admin depois do pagamento (dupla/categoria ok). Pago sem isso = "em confirmação". */
+    confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
     ...timestamps,
   },
   (t) => [

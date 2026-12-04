@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth/guards";
 import { destroySession } from "@/lib/auth/session";
 import type { FormState } from "@/components/ui/form-message";
 import { changePassword, deleteAccount, updateProfile } from "@/lib/services/accounts";
+import { removePhoto, savePhoto } from "@/lib/services/photos";
 import { DomainError } from "@/lib/services/errors";
 import { cancelOwnRegistration, createRegistration, startCheckout } from "@/lib/services/registrations";
 import { changePasswordSchema, enrollSchema, firstError, profileSchema, uuidSchema } from "@/lib/validation";
@@ -28,7 +29,10 @@ export async function enrollAction(_prev: FormState, formData: FormData): Promis
   if (!parsed.success) return { message: firstError(parsed.error) };
   let registrationId: string;
   try {
-    registrationId = await createRegistration(user.id, parsed.data.categoryId, parsed.data.partnerName);
+    registrationId = await createRegistration(user.id, parsed.data.categoryId, {
+      userId: parsed.data.partnerUserId,
+      name: parsed.data.partnerName,
+    });
   } catch (error) {
     if (error instanceof DomainError) return { message: error.message };
     throw error;
@@ -91,4 +95,25 @@ export async function deleteAccountAction(_prev: FormState, formData: FormData):
   }
   await destroySession();
   redirect("/?conta=excluida");
+}
+
+export async function uploadPhotoAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const user = await requireUser();
+  const file = formData.get("photo");
+  if (!(file instanceof File)) return { message: "Escolha uma imagem." };
+  try {
+    await savePhoto(user.id, file);
+  } catch (error) {
+    if (error instanceof DomainError) return { message: error.message };
+    throw error;
+  }
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Foto atualizada!" };
+}
+
+export async function removePhotoAction(): Promise<FormState> {
+  const user = await requireUser();
+  await removePhoto(user.id);
+  revalidatePath("/", "layout");
+  return { ok: true, message: "Foto removida." };
 }

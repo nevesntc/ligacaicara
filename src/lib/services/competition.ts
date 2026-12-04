@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, isNotNull, max, ne, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, max, ne, or } from "drizzle-orm";
 import { db, type DbExecutor } from "@/lib/db/client";
 import {
   groups,
@@ -12,6 +12,7 @@ import {
   type MatchStatus,
 } from "@/lib/db/schema";
 import { planBracket, seedFirstRound, type BracketSize } from "@/lib/domain/bracket";
+import { photoUrl } from "@/lib/domain/image";
 import { roundRobin } from "@/lib/domain/round-robin";
 import { loadCategoryBoard } from "./board";
 import { DomainError } from "./errors";
@@ -33,12 +34,38 @@ export async function listUnpairedPaidRegistrations(categoryId: string) {
   const pairedIds = (await paired).map((r) => r.id).filter((id): id is string => !!id);
 
   const rows = await db()
-    .select({ id: registrations.id, name: users.name, partnerName: registrations.partnerName })
+    .select({
+      id: registrations.id,
+      userId: users.id,
+      name: users.name,
+      photoUpdatedAt: users.photoUpdatedAt,
+      partnerUserId: registrations.partnerUserId,
+      partnerName: registrations.partnerName,
+      confirmedAt: registrations.confirmedAt,
+    })
     .from(registrations)
     .innerJoin(users, eq(users.id, registrations.userId))
     .where(and(eq(registrations.categoryId, categoryId), eq(registrations.status, "paid")))
     .orderBy(asc(users.name));
-  return rows.filter((r) => !pairedIds.includes(r.id));
+  return rows
+    .filter((r) => !pairedIds.includes(r.id))
+    .map(({ photoUpdatedAt, ...r }) => ({ ...r, photoUrl: photoUrl(r.userId, photoUpdatedAt) }));
+}
+
+export type UnpairedRegistration = Awaited<ReturnType<typeof listUnpairedPaidRegistrations>>[number];
+
+/** Duplas sugeridas: quando um atleta pago indicou outro atleta cadastrado que também pagou na categoria. */
+export function suggestPairs(unpaired: UnpairedRegistration[]): [UnpairedRegistration, UnpairedRegistration][] {
+  const used = new Set<string>();
+  const result: [UnpairedRegistration, UnpairedRegistration][] = [];
+  for (const reg of unpaired) {
+    if (used.has(reg.id) || !reg.partnerUserId) continue;
+    const partner = unpaired.find((o) => o.userId === reg.partnerUserId && !used.has(o.id) && o.id !== reg.id);
+    if (!partner) continue;
+    used.add(reg.id).add(partner.id);
+    result.push([reg, partner]);
+  }
+  return result;
 }
 
 export interface PairInput {
@@ -75,12 +102,21 @@ export async function createPair(input: PairInput): Promise<void> {
   const name = input.name?.trim() || names.join(" e ");
   if (!name) throw new DomainError("Informe os atletas ou o nome da dupla.");
 
-  await db().insert(pairs).values({
-    categoryId: input.categoryId,
-    name,
-    seed: input.seed?.trim().toUpperCase() || null,
-    player1RegistrationId: input.player1RegistrationId,
-    player2RegistrationId: input.player2RegistrationId,
+  await db().transaction(async (tx) => {
+    await tx.insert(pairs).values({
+      categoryId: input.categoryId,
+      name,
+      seed: input.seed?.trim().toUpperCase() || null,
+      player1RegistrationId: input.player1RegistrationId,
+      player2RegistrationId: input.player2RegistrationId,
+    });
+    // Montar a dupla é a conferência do admin: as inscrições passam a "Confirmado".
+    if (regIds.length) {
+      await tx
+        .update(registrations)
+        .set({ confirmedAt: new Date() })
+        .where(and(inArray(registrations.id, regIds), isNull(registrations.confirmedAt)));
+    }
   });
 }
 

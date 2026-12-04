@@ -1,7 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { categories, registrations, users, type User } from "@/lib/db/schema";
+import { categories, registrations, userPhotos, users, type User } from "@/lib/db/schema";
 import { getDummyHash, hashPassword, verifyPassword } from "@/lib/auth/password";
 import { destroyAllSessions } from "@/lib/auth/session";
 import { DomainError } from "./errors";
@@ -108,7 +108,7 @@ export async function exportUserData(userId: string) {
     .innerJoin(categories, eq(categories.id, registrations.categoryId))
     .where(eq(registrations.userId, userId));
   return {
-    titular: { nome: user.name, email: user.email, telefone: user.phone, criadoEm: user.createdAt },
+    titular: { nome: user.name, email: user.email, telefone: user.phone, temFoto: user.photoUpdatedAt !== null, criadoEm: user.createdAt },
     consentimento: { aceitoEm: user.lgpdConsentAt, versao: user.lgpdConsentVersion },
     inscricoes: regs,
   };
@@ -131,6 +131,7 @@ export async function deleteAccount(userId: string): Promise<void> {
     await db().delete(users).where(eq(users.id, userId));
     return;
   }
+  await db().delete(userPhotos).where(eq(userPhotos.userId, userId));
   await db()
     .update(users)
     .set({
@@ -138,6 +139,7 @@ export async function deleteAccount(userId: string): Promise<void> {
       email: `removido+${userId}@anonimo.invalid`,
       phone: null,
       passwordHash: "disabled",
+      photoUpdatedAt: null,
     })
     .where(eq(users.id, userId));
 }

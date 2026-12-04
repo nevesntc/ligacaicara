@@ -1,3 +1,4 @@
+import { PairAvatars } from "@/components/ui/avatar";
 import type { CategoryBoard } from "@/lib/services/board";
 
 /** Lista de duplas com seed, campanha (V-D) e situação na categoria. */
@@ -28,7 +29,12 @@ export function PairsTable({ board }: { board: CategoryBoard }) {
                 <td className="py-2.5 pl-3">
                   <span className="rounded bg-navy-800 px-1.5 py-0.5 text-[11px] font-bold text-sky/80">{pair.seed ?? "—"}</span>
                 </td>
-                <td className="py-2 font-medium text-white">{pair.name}</td>
+                <td className="py-2 font-medium text-white">
+                  <span className="flex items-center gap-2">
+                    <PairAvatars players={board.players.get(pair.id) ?? []} size="sm" />
+                    <span>{pair.name}</span>
+                  </span>
+                </td>
                 <td className="text-center font-semibold">
                   {rec.wins}-{rec.losses}
                 </td>

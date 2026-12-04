@@ -5,6 +5,7 @@ import { FormMessage, type FormState } from "@/components/ui/form-message";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { formatMoney } from "@/lib/format";
 import { changePasswordAction, deleteAccountAction, enrollAction, payAction, updateProfileAction } from "./actions";
+import { PartnerPicker } from "./partner-picker";
 
 export function PayButton({ registrationId }: { registrationId: string }) {
   const [state, action] = useActionState<FormState, FormData>(payAction, {});
@@ -46,11 +47,14 @@ export function EnrollForm({ options }: { options: EnrollOption[] }) {
           </label>
         ))}
       </fieldset>
-      <label className="block space-y-1.5">
-        <span className="text-sm font-semibold text-sky">Com quem você quer jogar? (opcional)</span>
-        <input className="input" name="partnerName" maxLength={80} placeholder="Nome do seu parceiro(a)" />
-        <span className="block text-xs text-sky/50">Seu parceiro(a) também precisa fazer a própria inscrição. A organização confirma as duplas.</span>
-      </label>
+      <div className="space-y-1.5">
+        <span className="block text-sm font-semibold text-sky">Com quem você vai jogar?</span>
+        <PartnerPicker />
+        <span className="block text-xs text-sky/50">
+          Se seu parceiro(a) já tem conta, escolha na lista. Se não, escreva o nome completo. Ele(a) também precisa fazer a própria inscrição e
+          pagamento; a organização confere e confirma a dupla.
+        </span>
+      </div>
       <FormMessage state={state} />
       <SubmitButton className="btn btn-primary w-full" pendingText="Gerando pagamento...">
         Continuar para o pagamento

@@ -9,7 +9,7 @@ import { BRACKET_SIZES, type BracketSize } from "@/lib/domain/bracket";
 import * as catalog from "@/lib/services/admin-catalog";
 import * as competition from "@/lib/services/competition";
 import { DomainError } from "@/lib/services/errors";
-import { setRegistrationStatusByAdmin, syncPaymentFromMercadoPago } from "@/lib/services/registrations";
+import { setRegistrationConfirmed, setRegistrationStatusByAdmin, syncPaymentFromMercadoPago } from "@/lib/services/registrations";
 import { firstError, intWithDefault, optionalInt, uuidSchema } from "@/lib/validation";
 
 /**
@@ -103,6 +103,14 @@ export const deleteCategoryAction = adminAction(z.object({ id: uuidSchema }), as
 export const setRegistrationStatusAction = adminAction(
   z.object({ registrationId: uuidSchema, status: z.enum(["pending", "paid", "cancelled"]) }),
   async ({ registrationId, status }) => setRegistrationStatusByAdmin(registrationId, status),
+);
+
+export const setRegistrationConfirmedAction = adminAction(
+  z.object({ registrationId: uuidSchema, confirmed: z.enum(["true", "false"]) }),
+  async ({ registrationId, confirmed }) => {
+    await setRegistrationConfirmed(registrationId, confirmed === "true");
+    return confirmed === "true" ? "Inscrição confirmada." : "Voltou para em confirmação.";
+  },
 );
 
 export const resyncPaymentAction = adminAction(z.object({ paymentId: z.string().regex(/^\d+$/) }), async ({ paymentId }) => {

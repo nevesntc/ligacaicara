@@ -1,7 +1,9 @@
+import { PairAvatars } from "@/components/ui/avatar";
+import type { PlayerInfo } from "@/lib/domain/types";
 import type { GroupStandings } from "@/lib/services/board";
 
 /** Tabela de um grupo (J, V, D, PF, PS, saldo) com posição destacada e próximo confronto. */
-export function StandingsTable({ standings }: { standings: GroupStandings }) {
+export function StandingsTable({ standings, players }: { standings: GroupStandings; players: Map<string, PlayerInfo[]> }) {
   return (
     <div className="card overflow-hidden">
       <table className="w-full text-sm">
@@ -26,8 +28,13 @@ export function StandingsTable({ standings }: { standings: GroupStandings }) {
                   <span className={`display text-lg ${row.eliminated ? "text-sky/40" : "text-ball"}`}>{row.position}º</span>
                 </td>
                 <td className="py-2 pr-1">
-                  <span className={`block font-semibold leading-tight ${row.eliminated ? "" : "text-white"}`}>{row.pair.name}</span>
-                  {info && <span className="block text-[10px] font-semibold uppercase tracking-wide text-sky/50">{info}</span>}
+                  <span className={`flex items-center gap-2 ${row.eliminated ? "opacity-60" : ""}`}>
+                    <PairAvatars players={players.get(row.pair.id) ?? []} size="xs" />
+                    <span className="min-w-0">
+                      <span className={`block font-semibold leading-tight ${row.eliminated ? "" : "text-white"}`}>{row.pair.name}</span>
+                      {info && <span className="block text-[10px] font-semibold uppercase tracking-wide text-sky/50">{info}</span>}
+                    </span>
+                  </span>
                 </td>
                 <td className="text-center">{row.played}</td>
                 <td className={`text-center font-bold ${row.eliminated ? "" : "text-white"}`}>{row.wins}</td>

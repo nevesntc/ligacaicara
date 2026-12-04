@@ -1,7 +1,10 @@
 import "server-only";
-import { and, desc, eq, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, isNotNull, ne, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db/client";
 import { categories, registrations, users, type RegistrationStatus } from "@/lib/db/schema";
+import { photoUrl } from "@/lib/domain/image";
+import type { PlayerInfo } from "@/lib/domain/types";
 import { createPreference, getPayment, type MercadoPagoPayment } from "@/lib/payments/mercadopago";
 import { DomainError } from "./errors";
 
@@ -15,7 +18,10 @@ export async function listUserRegistrations(userId: string) {
       amountCents: registrations.amountCents,
       partnerName: registrations.partnerName,
       paidAt: registrations.paidAt,
+      confirmedAt: registrations.confirmedAt,
       createdAt: registrations.createdAt,
+      categoryId: categories.id,
+      categoryStatus: categories.status,
       categoryName: categories.name,
       categorySlug: categories.slug,
       categoryDay: categories.day,
@@ -27,8 +33,38 @@ export async function listUserRegistrations(userId: string) {
     .orderBy(desc(registrations.createdAt));
 }
 
+/** Busca atletas cadastrados pelo nome, para indicar o parceiro(a). Retorna só nome e foto. */
+export async function searchAthletes(query: string, excludeUserId: string, limit = 8): Promise<(PlayerInfo & { id: string })[]> {
+  const term = query.trim().replace(/[\\%_]/g, (c) => `\\${c}`);
+  if (term.length < 2) return [];
+  const rows = await db()
+    .select({ id: users.id, name: users.name, photoUpdatedAt: users.photoUpdatedAt })
+    .from(users)
+    .where(and(ilike(users.name, `%${term}%`), eq(users.role, "participant"), ne(users.id, excludeUserId), ne(users.passwordHash, "disabled")))
+    .orderBy(users.name)
+    .limit(limit);
+  return rows.map((r) => ({ id: r.id, name: r.name, photoUrl: photoUrl(r.id, r.photoUpdatedAt) }));
+}
+
+export interface PartnerChoice {
+  /** Atleta cadastrado escolhido na busca. */
+  userId: string | null;
+  /** Nome completo digitado (quando o parceiro ainda não tem cadastro). */
+  name: string | null;
+}
+
+async function resolvePartner(userId: string, partner: PartnerChoice): Promise<{ partnerUserId: string | null; partnerName: string | null }> {
+  if (partner.userId) {
+    if (partner.userId === userId) throw new DomainError("Escolha outra pessoa como parceiro(a).");
+    const [found] = await db().select({ id: users.id, name: users.name }).from(users).where(eq(users.id, partner.userId)).limit(1);
+    if (!found) throw new DomainError("Parceiro(a) não encontrado.");
+    return { partnerUserId: found.id, partnerName: found.name };
+  }
+  return { partnerUserId: null, partnerName: partner.name?.trim() || null };
+}
+
 /** Cria (ou reaproveita) a inscrição pendente do atleta na categoria. */
-export async function createRegistration(userId: string, categoryId: string, partnerName: string | null): Promise<string> {
+export async function createRegistration(userId: string, categoryId: string, partner: PartnerChoice): Promise<string> {
   const [category] = await db().select().from(categories).where(eq(categories.id, categoryId)).limit(1);
   if (!category) throw new DomainError("Categoria não encontrada.");
   if (!category.registrationOpen || category.status !== "upcoming") throw new DomainError("As inscrições desta categoria estão encerradas.");
@@ -41,17 +77,18 @@ export async function createRegistration(userId: string, categoryId: string, par
     .limit(1);
 
   if (existing?.status === "paid") throw new DomainError("Você já está inscrito e com pagamento confirmado nesta categoria.");
+  const partnerFields = await resolvePartner(userId, partner);
   if (existing) {
     await db()
       .update(registrations)
-      .set({ status: "pending", partnerName: partnerName?.trim() || null, amountCents: category.priceCents })
+      .set({ status: "pending", ...partnerFields, amountCents: category.priceCents, confirmedAt: null })
       .where(eq(registrations.id, existing.id));
     return existing.id;
   }
 
   const [created] = await db()
     .insert(registrations)
-    .values({ userId, categoryId, partnerName: partnerName?.trim() || null, amountCents: category.priceCents, status: "pending" })
+    .values({ userId, categoryId, ...partnerFields, amountCents: category.priceCents, status: "pending" })
     .returning({ id: registrations.id });
   return created.id;
 }
@@ -135,6 +172,7 @@ export async function applyPayment(payment: MercadoPagoPayment): Promise<{ regis
       mpPaymentId: payment.id,
       mpStatus: payment.status,
       paidManually: false,
+      confirmedAt: next === "paid" ? reg.confirmedAt : null,
       paidAt: next === "paid" ? reg.paidAt ?? (payment.dateApproved ? new Date(payment.dateApproved) : new Date()) : null,
     })
     .where(eq(registrations.id, registrationId));
@@ -146,14 +184,17 @@ export async function applyPayment(payment: MercadoPagoPayment): Promise<{ regis
 
 export interface AdminRegistrationFilter {
   categoryId?: string;
-  status?: RegistrationStatus;
+  /** "awaiting" = pago, mas ainda sem conferência do admin. */
+  status?: RegistrationStatus | "awaiting";
 }
 
 export async function listRegistrationsForAdmin(filter: AdminRegistrationFilter) {
   const conditions: SQL[] = [];
   if (filter.categoryId) conditions.push(eq(registrations.categoryId, filter.categoryId));
-  if (filter.status) conditions.push(eq(registrations.status, filter.status));
+  if (filter.status === "awaiting") conditions.push(eq(registrations.status, "paid"), isNull(registrations.confirmedAt));
+  else if (filter.status) conditions.push(eq(registrations.status, filter.status));
 
+  const partner = alias(users, "partner");
   return db()
     .select({
       id: registrations.id,
@@ -164,6 +205,9 @@ export async function listRegistrationsForAdmin(filter: AdminRegistrationFilter)
       mpStatus: registrations.mpStatus,
       paidAt: registrations.paidAt,
       paidManually: registrations.paidManually,
+      confirmedAt: registrations.confirmedAt,
+      partnerUserId: registrations.partnerUserId,
+      partnerRegisteredName: partner.name,
       createdAt: registrations.createdAt,
       userName: users.name,
       userEmail: users.email,
@@ -174,6 +218,7 @@ export async function listRegistrationsForAdmin(filter: AdminRegistrationFilter)
     .from(registrations)
     .innerJoin(users, eq(users.id, registrations.userId))
     .innerJoin(categories, eq(categories.id, registrations.categoryId))
+    .leftJoin(partner, eq(partner.id, registrations.partnerUserId))
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(registrations.createdAt));
 }
@@ -188,6 +233,17 @@ export async function setRegistrationStatusByAdmin(registrationId: string, statu
       status,
       paidManually: status === "paid",
       paidAt: status === "paid" ? new Date() : null,
+      confirmedAt: null,
     })
     .where(eq(registrations.id, registrationId));
+}
+
+/** Conferência do admin: inscrição paga e ok para jogar (ou volta para "em confirmação"). */
+export async function setRegistrationConfirmed(registrationId: string, confirmed: boolean): Promise<void> {
+  const result = await db()
+    .update(registrations)
+    .set({ confirmedAt: confirmed ? new Date() : null })
+    .where(and(eq(registrations.id, registrationId), eq(registrations.status, "paid"), confirmed ? isNull(registrations.confirmedAt) : isNotNull(registrations.confirmedAt)))
+    .returning({ id: registrations.id });
+  if (confirmed && result.length === 0) throw new DomainError("Só inscrições pagas podem ser confirmadas.");
 }
