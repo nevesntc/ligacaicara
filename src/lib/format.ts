@@ -27,8 +27,9 @@ export const CATEGORY_STATUS_LABEL = {
 } as const;
 
 export const REGISTRATION_STATUS_LABEL = {
-  pending: "Pendente",
-  paid: "Pago",
+  pending: "Aguardando pagamento",
+  awaiting: "Pago · em confirmação",
+  paid: "Confirmado",
   cancelled: "Cancelada",
 } as const;
 

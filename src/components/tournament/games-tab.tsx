@@ -77,7 +77,7 @@ export function GamesTab({ board, path, filters }: Props) {
           <h3 className="display border-b border-sky/10 pb-1 text-lg text-ball">{title}</h3>
           <div className="grid gap-2 md:grid-cols-2">
             {list.map((m) => (
-              <MatchCard key={m.id} match={m} pairsById={board.pairsById} pointsToWin={board.category.pointsToWin} />
+              <MatchCard key={m.id} match={m} pairsById={board.pairsById} players={board.players} pointsToWin={board.category.pointsToWin} />
             ))}
           </div>
         </section>

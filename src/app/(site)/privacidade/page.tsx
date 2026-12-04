@@ -15,6 +15,8 @@ export default function PrivacyPage() {
       <h2>Dados coletados</h2>
       <ul className="list-disc space-y-1 pl-6">
         <li>Nome, e-mail e, opcionalmente, celular — para criar sua conta e falar com você sobre o torneio.</li>
+        <li>Foto de perfil (opcional) — aparece ao lado do seu nome nas tabelas públicas do torneio. Você pode trocar ou remover quando quiser.</li>
+        <li>Parceiro(a) indicado na inscrição — nome ou conta de outro atleta, usado só para a organização montar as duplas.</li>
         <li>Senha — guardada apenas como hash criptográfico; ninguém da organização consegue vê-la.</li>
         <li>Inscrições e status de pagamento — para confirmar sua vaga. Dados de cartão são tratados só pelo Mercado Pago.</li>
         <li>Cookie de sessão — essencial para manter você conectado; expira automaticamente.</li>

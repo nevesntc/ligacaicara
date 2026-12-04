@@ -1,14 +1,18 @@
+import { PairAvatars } from "@/components/ui/avatar";
 import type { Match, Pair } from "@/lib/db/schema";
+import type { PlayerInfo } from "@/lib/domain/types";
 
 interface Props {
   match: Match;
   pairsById: Map<string, Pair>;
   pointsToWin: number;
+  /** Fotos dos atletas; omitido no chaveamento (versão compacta). */
+  players?: Map<string, PlayerInfo[]>;
   compact?: boolean;
 }
 
 /** Cartão de um jogo: número, as duas duplas, placar e destaque amarelo para quem venceu. */
-export function MatchCard({ match, pairsById, pointsToWin, compact = false }: Props) {
+export function MatchCard({ match, pairsById, pointsToWin, players, compact = false }: Props) {
   const sides = [
     { pairId: match.pairAId, source: match.sourceA, score: match.scoreA },
     { pairId: match.pairBId, source: match.sourceB, score: match.scoreB },
@@ -37,6 +41,11 @@ export function MatchCard({ match, pairsById, pointsToWin, compact = false }: Pr
               className={`flex items-center gap-2 pl-2.5 ${compact ? "min-h-9" : "min-h-11"} ${won ? "bg-gradient-to-r from-ball/15 to-transparent" : ""}`}
             >
               <span className="w-7 shrink-0 text-[11px] font-bold text-sky/50">{pair?.seed ?? ""}</span>
+              {players && pair && !compact && (
+                <span className={lost ? "opacity-50" : ""}>
+                  <PairAvatars players={players.get(pair.id) ?? []} size="xs" />
+                </span>
+              )}
               <span
                 className={`min-w-0 flex-1 truncate ${compact ? "text-[13px]" : "text-[15px]"} ${
                   won ? "font-bold text-ball" : lost ? "text-sky/60" : pair ? "text-white" : "italic text-sky/40"

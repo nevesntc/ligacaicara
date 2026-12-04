@@ -6,16 +6,19 @@ import {
   groups,
   matches,
   pairs,
+  registrations,
   standingAdjustments,
+  users,
   type Category,
   type Group,
   type Match,
   type Pair,
   type StandingAdjustment,
 } from "@/lib/db/schema";
+import { photoUrl } from "@/lib/domain/image";
 import { computePlacements, type Placement } from "@/lib/domain/placements";
 import { computeGroupStandings, type StandingRow } from "@/lib/domain/standings";
-import { PHASE_SHORT, isFinished, type PairRef } from "@/lib/domain/types";
+import { PHASE_SHORT, isFinished, type PairRef, type PlayerInfo } from "@/lib/domain/types";
 
 /**
  * "Quadro" completo de uma categoria: tudo que as abas públicas e o painel
@@ -36,6 +39,8 @@ export interface CategoryBoard {
   standings: GroupStandings[];
   placements: Placement[];
   record: Map<string, { wins: number; losses: number }>;
+  /** Atletas de cada dupla (nome + foto), para as bolinhas. */
+  players: Map<string, PlayerInfo[]>;
   podium: { first: Pair | null; second: Pair | null; third: Pair | null; fourth: Pair | null };
 }
 
@@ -50,14 +55,30 @@ export async function loadCategoryBoard(categoryId: string): Promise<CategoryBoa
     db().select().from(pairs).where(eq(pairs.categoryId, categoryId)).orderBy(asc(pairs.seed), asc(pairs.name)),
     db().select().from(matches).where(eq(matches.categoryId, categoryId)).orderBy(asc(matches.number)),
   ]);
-  const adjustmentRows = pairRows.length
-    ? await db()
-        .select()
-        .from(standingAdjustments)
-        .where(inArray(standingAdjustments.pairId, pairRows.map((p) => p.id)))
-    : [];
+  const pairIds = pairRows.map((p) => p.id);
+  const regIds = pairRows.flatMap((p) => [p.player1RegistrationId, p.player2RegistrationId]).filter((id): id is string => !!id);
+  const [adjustmentRows, athleteRows] = await Promise.all([
+    pairIds.length ? db().select().from(standingAdjustments).where(inArray(standingAdjustments.pairId, pairIds)) : [],
+    regIds.length
+      ? db()
+          .select({ registrationId: registrations.id, userId: users.id, name: users.name, photoUpdatedAt: users.photoUpdatedAt })
+          .from(registrations)
+          .innerJoin(users, eq(users.id, registrations.userId))
+          .where(inArray(registrations.id, regIds))
+      : [],
+  ]);
 
-  return buildBoard(category, groupRows, pairRows, matchRows, adjustmentRows);
+  const athleteByReg = new Map(athleteRows.map((a) => [a.registrationId, { name: a.name, photoUrl: photoUrl(a.userId, a.photoUpdatedAt) }]));
+  const players = new Map<string, PlayerInfo[]>();
+  for (const pair of pairRows) {
+    const linked = [pair.player1RegistrationId, pair.player2RegistrationId]
+      .map((id) => (id ? athleteByReg.get(id) : undefined))
+      .filter((p): p is PlayerInfo => !!p);
+    // Dupla avulsa (sem cadastro): usa as partes do nome "Fulano e Ciclano".
+    players.set(pair.id, linked.length ? linked : pair.name.split(/\s+e\s+/i).slice(0, 2).map((name) => ({ name, photoUrl: null })));
+  }
+
+  return buildBoard(category, groupRows, pairRows, matchRows, adjustmentRows, players);
 }
 
 export function buildBoard(
@@ -66,6 +87,7 @@ export function buildBoard(
   pairRows: Pair[],
   matchRows: Match[],
   adjustmentRows: StandingAdjustment[],
+  players: Map<string, PlayerInfo[]> = new Map(),
 ): CategoryBoard {
   const pairsById = new Map(pairRows.map((p) => [p.id, p]));
   const knockout = matchRows.filter((m) => m.phase !== "group");
@@ -137,6 +159,7 @@ export function buildBoard(
     standings,
     placements,
     record,
+    players,
     podium: {
       first: atPosition(0),
       second: atPosition(1),

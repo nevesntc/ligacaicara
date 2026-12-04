@@ -40,6 +40,11 @@ export const uuidSchema = z.string().uuid();
 
 export const enrollSchema = z.object({
   categoryId: uuidSchema,
+  partnerUserId: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : null))
+    .pipe(uuidSchema.nullable()),
   partnerName: optionalText(80),
 });
 

@@ -41,7 +41,7 @@ export function GroupsTab({ board, path, filters }: Props) {
         return (
           <section key={standings.group.id} className="space-y-3">
             <h2 className="display text-3xl text-ball">Grupo {standings.group.name}</h2>
-            <StandingsTable standings={standings} />
+            <StandingsTable standings={standings} players={board.players} />
             {roundsOf(groupMatches, groupPairs).map((round) => (
               <div key={round.round} className="space-y-2">
                 <div className="flex items-baseline justify-between gap-2 border-b border-sky/10 pb-1">
@@ -52,7 +52,7 @@ export function GroupsTab({ board, path, filters }: Props) {
                 </div>
                 <div className="grid gap-2 md:grid-cols-2">
                   {round.matches.map((m) => (
-                    <MatchCard key={m.id} match={m} pairsById={board.pairsById} pointsToWin={board.category.pointsToWin} />
+                    <MatchCard key={m.id} match={m} pairsById={board.pairsById} players={board.players} pointsToWin={board.category.pointsToWin} />
                   ))}
                 </div>
               </div>

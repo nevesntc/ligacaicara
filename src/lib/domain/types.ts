@@ -53,3 +53,9 @@ export function loserOf(match: MatchResult): string | null {
   if (!isFinished(match)) return null;
   return match.winnerPairId === match.pairAId ? match.pairBId : match.pairAId;
 }
+
+/** Atleta exibido nas bolinhas da dupla. */
+export interface PlayerInfo {
+  name: string;
+  photoUrl: string | null;
+}
