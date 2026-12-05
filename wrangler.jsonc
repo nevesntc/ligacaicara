@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Worker do site (Next.js empacotado pelo OpenNext).
+  // Segredos NÃO ficam aqui: DATABASE_URL, MERCADOPAGO_* etc. são cadastrados
+  // como "secrets" do Worker (ver docs/deploy.md). O deploy usa --keep-vars.
+  "name": "ligacaicara",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    {
+      // Auto-referência exigida pelo OpenNext; o nome tem que ser igual ao do Worker.
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "ligacaicara"
+    }
+  ],
+  "observability": { "enabled": true },
+  "vars": {
+    "SESSION_TTL_HOURS": "8"
+  },
+  "env": {
+    // Ambiente de teste: outro Worker, com banco e Mercado Pago de TESTE.
+    "preview": {
+      "name": "ligacaicara-preview",
+      "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "ligacaicara-preview" }],
+      "vars": { "SESSION_TTL_HOURS": "8" }
+    }
+  }
+}

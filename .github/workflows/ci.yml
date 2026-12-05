@@ -76,8 +76,10 @@ jobs:
       - name: Build
         run: npm run build
 
+  # Os testes ponta a ponta rodam no mesmo runtime da produção: o Worker da
+  # Cloudflare simulado localmente pelo wrangler (workerd), sem conta nem token.
   e2e:
-    name: Testes ponta a ponta (Playwright)
+    name: Testes ponta a ponta no runtime da Cloudflare (Playwright)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -100,7 +102,7 @@ jobs:
       # Valores fictícios só para o CI. Nada aqui é segredo.
       CI: "true"
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/liga_e2e
-      APP_URL: http://localhost:3100
+      APP_URL: http://localhost:8790
       SESSION_TTL_HOURS: "8"
       MERCADOPAGO_ACCESS_TOKEN: TEST-ci
       MERCADOPAGO_WEBHOOK_SECRET: test-secret
@@ -108,6 +110,8 @@ jobs:
       ADMIN_PASSWORD: SenhaForte123!
       ADMIN_NAME: Admin CI
       NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
+      E2E_RUNTIME: workers
 
     steps:
       - uses: actions/checkout@v4
@@ -123,8 +127,19 @@ jobs:
       - name: Preparar banco de teste (migração, seed, admin e atletas demo)
         run: npm run ci:prepare-db
 
-      - name: Build
-        run: npm run build
+      - name: Build do Worker (Next.js + OpenNext)
+        run: npm run cf:build
+
+      - name: Variáveis do Worker local
+        # O wrangler lê as variáveis do Worker de .dev.vars (valores fictícios do CI).
+        run: |
+          {
+            echo "NEXTJS_ENV=production"
+            echo "DATABASE_URL=$DATABASE_URL"
+            echo "APP_URL=$APP_URL"
+            echo "MERCADOPAGO_ACCESS_TOKEN=$MERCADOPAGO_ACCESS_TOKEN"
+            echo "MERCADOPAGO_WEBHOOK_SECRET=$MERCADOPAGO_WEBHOOK_SECRET"
+          } > .dev.vars
 
       - name: Instalar navegador do Playwright
         run: npx playwright install --with-deps chromium

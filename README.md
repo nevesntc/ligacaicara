@@ -10,13 +10,13 @@ Site do torneio de futevôlei **Liga Caiçara** (27 e 28 de fevereiro · Praia d
 
 | Peça | Escolha | Por quê |
 | --- | --- | --- |
-| App | **Next.js 16** (App Router, Server Actions) + TypeScript + Tailwind 4 | Front e back no mesmo projeto, roda grátis na Vercel |
-| Hospedagem | **Vercel** (plano Hobby) | Deploy a cada push, HTTPS automático |
-| Banco | **Neon Postgres** (plano Free) | Postgres gerenciado, criptografado em repouso, conexão só via TLS, integra com a Vercel em 1 clique |
+| App | **Next.js 16** (App Router, Server Actions) + TypeScript + Tailwind 4 | Front e back no mesmo projeto |
+| Hospedagem | **Cloudflare Workers** (via [OpenNext](https://opennext.js.org/cloudflare)) | Uso comercial permitido, HTTPS automático, deploy pelo GitHub Actions |
+| Banco | **Neon Postgres** (plano Free) | Postgres gerenciado, criptografado em repouso, conexão só via TLS |
 | ORM | **Drizzle** | Tipado, leve e com migrações em SQL versionadas em `drizzle/` |
 | Pagamento | **Mercado Pago Checkout Pro** + webhook | Sem mensalidade, cobra só taxa por venda |
 
-> Observação: o plano Hobby da Vercel é para uso não comercial. Se a Liga cobrar inscrições em escala, avalie o plano Pro ou outra hospedagem (o projeto roda em qualquer lugar com Node 20+).
+> Plano da Cloudflare: o Workers Free limita cada acesso a 10 ms de CPU. Login e cadastro (hash de senha) e as páginas geradas no servidor passam disso, então para produção use o **Workers Paid (US$ 5/mês)**. Detalhes em [`docs/deploy.md`](docs/deploy.md).
 
 ## Configuração passo a passo
 
@@ -29,16 +29,16 @@ Site do torneio de futevôlei **Liga Caiçara** (27 e 28 de fevereiro · Praia d
 2. Em **Credenciais**, copie o *Access Token* (use o de **teste** primeiro) → `MERCADOPAGO_ACCESS_TOKEN`.
 3. Em **Webhooks**, cadastre a URL `https://SEU-DOMINIO/api/webhooks/mercadopago`, marque o evento **Pagamentos** e copie a **assinatura secreta** → `MERCADOPAGO_WEBHOOK_SECRET`.
 
-### 3. Vercel + GitHub Actions
-O deploy é feito pelo GitHub Actions (CI → migração → deploy). O passo a passo de
-Vercel, segredos e ambientes de produção/preview está em [`docs/deploy.md`](docs/deploy.md).
+### 3. Cloudflare + GitHub Actions
+O deploy é feito pelo GitHub Actions (CI → migração → deploy no Workers). O passo a
+passo da Cloudflare, segredos e ambientes de produção/teste está em [`docs/deploy.md`](docs/deploy.md).
 
 ### Variáveis de ambiente
 
 | Variável | Exemplo | Para quê |
 | --- | --- | --- |
 | `DATABASE_URL` | `postgresql://...-pooler...neon.tech/neondb?sslmode=require` | Banco |
-| `APP_URL` | `https://ligacaicara.vercel.app` | Links de retorno e webhook do Mercado Pago |
+| `APP_URL` | `https://ligacaicara.SEU-SUBDOMINIO.workers.dev` | Links de retorno e webhook do Mercado Pago |
 | `SESSION_TTL_HOURS` | `8` | Depois desse tempo o usuário precisa entrar de novo |
 | `MERCADOPAGO_ACCESS_TOKEN` | `APP_USR-...` | Criar cobranças e consultar pagamentos |
 | `MERCADOPAGO_WEBHOOK_SECRET` | `...` | Validar a assinatura das notificações |

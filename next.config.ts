@@ -30,6 +30,10 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // As imagens já são servidas no tamanho certo (logo em .webp, fotos de perfil
+  // reduzidas no navegador), então o otimizador do Next não é necessário. Isso
+  // também evita depender do serviço de imagens pago no Cloudflare Workers.
+  images: { unoptimized: true },
   turbopack: {
     rules: {
       "*.css": {

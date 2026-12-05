@@ -1,15 +1,17 @@
-# Deploy na Vercel feito pelo GitHub Actions (CLI da Vercel).
+# Deploy na Cloudflare Workers feito pelo GitHub Actions.
 #
-# - Pull request  -> deploy de PREVIEW (banco e Mercado Pago de TESTE)
-# - Push na main  -> deploy de PRODUÇÃO (banco e Mercado Pago de PRODUÇÃO)
+# - Pull request  -> deploy no Worker de TESTE "ligacaicara-preview"
+#                    (banco e Mercado Pago de teste)
+# - Push na main  -> deploy no Worker de PRODUÇÃO "ligacaicara"
 #
 # Ordem: CI passa -> migrações no banco do ambiente -> build -> deploy.
 # Assim o site novo nunca sobe com o banco desatualizado.
 #
 # Segredos usados (ver docs/deploy.md):
 #   GitHub > Settings > Environments > "preview" e "production":
-#     VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID, DATABASE_URL
-#   As demais variáveis (Mercado Pago, APP_URL...) ficam SÓ na Vercel.
+#     CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, DATABASE_URL
+#   Os segredos que o site usa em tempo de execução (banco, Mercado Pago...)
+#   ficam SÓ na Cloudflare, como secrets do Worker.
 name: CI/CD
 
 on:
@@ -33,7 +35,7 @@ jobs:
     secrets: inherit
 
   deploy:
-    name: Deploy (${{ github.event_name == 'push' && 'produção' || 'preview' }})
+    name: Deploy (${{ github.event_name == 'pull_request' && 'teste' || 'produção' }})
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -47,19 +49,18 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository
       )
     environment:
-      name: ${{ github.event_name == 'push' && 'production' || 'preview' }}
-      url: ${{ steps.deploy.outputs.url }}
+      name: ${{ github.event_name == 'pull_request' && 'preview' || 'production' }}
     concurrency:
-      group: deploy-${{ github.event_name == 'push' && 'production' || github.ref }}
+      group: deploy-${{ github.event_name == 'pull_request' && 'preview' || 'production' }}
       cancel-in-progress: false
 
     env:
-      VERCEL_ENV: ${{ github.event_name == 'push' && 'production' || 'preview' }}
-      VERCEL_PROD_FLAG: ${{ github.event_name == 'push' && '--prod' || '' }}
-      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # Ambiente do wrangler.jsonc: "preview" para PR, vazio (principal) para a main.
+      CF_ENV: ${{ github.event_name == 'pull_request' && 'preview' || '' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
 
     steps:
       - name: Conferir segredos
@@ -67,11 +68,11 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           missing=""
-          for name in VERCEL_TOKEN VERCEL_ORG_ID VERCEL_PROJECT_ID DATABASE_URL; do
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID DATABASE_URL; do
             if [ -z "${!name}" ]; then missing="$missing $name"; fi
           done
           if [ -n "$missing" ]; then
-            echo "::error::Faltam segredos no environment '$VERCEL_ENV':$missing (ver docs/deploy.md)"
+            echo "::error::Faltam segredos no environment do GitHub:$missing (ver docs/deploy.md)"
             exit 1
           fi
 
@@ -88,17 +89,17 @@ jobs:
       - name: Aplicar migrações no banco do ambiente
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
         run: npm run db:migrate
 
-      - name: Baixar configuração da Vercel
-        run: npx --yes vercel@latest pull --yes --environment="$VERCEL_ENV" --token="$VERCEL_TOKEN"
+      - name: Build (Next.js + OpenNext)
+        run: npm run cf:build
 
-      - name: Build
-        run: npx --yes vercel@latest build $VERCEL_PROD_FLAG --token="$VERCEL_TOKEN"
+      - name: Deploy no Workers
+        # --keep-vars: não apaga as variáveis cadastradas no painel da Cloudflare.
+        run: npx opennextjs-cloudflare deploy --env "$CF_ENV" -- --keep-vars
 
-      - name: Deploy
-        id: deploy
+      - name: Resumo
         run: |
-          url=$(npx --yes vercel@latest deploy --prebuilt $VERCEL_PROD_FLAG --token="$VERCEL_TOKEN")
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "### Deploy ($VERCEL_ENV): $url" >> "$GITHUB_STEP_SUMMARY"
+          worker=$([ -n "$CF_ENV" ] && echo "ligacaicara-$CF_ENV" || echo "ligacaicara")
+          echo "### Deploy concluído no Worker \`$worker\`" >> "$GITHUB_STEP_SUMMARY"

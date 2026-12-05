@@ -8,7 +8,7 @@ export async function SiteHeader() {
     <header className="sticky top-0 z-30 border-b border-sky/10 bg-abyss/80 backdrop-blur-md">
       <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-2.5">
         <Link href="/" className="flex items-center gap-2.5" aria-label="Liga Caiçara — início">
-          <Image src="/logo.png" alt="" width={44} height={44} priority className="h-11 w-11" />
+          <Image src="/logo-96.webp" alt="" width={44} height={44} priority className="h-11 w-11" />
           <span className="leading-none">
             <span className="block text-[10px] font-semibold uppercase tracking-[0.3em] text-sky/80">Liga</span>
             <span className="display block text-2xl text-ball">Caiçara</span>

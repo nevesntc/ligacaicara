@@ -1,0 +1,7 @@
+# Variáveis do Worker para rodar localmente (npm run cf:preview / e2e no runtime da Cloudflare).
+# Copie para .dev.vars (ignorado pelo git). Em produção elas ficam no painel da Cloudflare.
+NEXTJS_ENV=production
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/liga
+APP_URL=http://localhost:8787
+MERCADOPAGO_ACCESS_TOKEN=TEST-...
+MERCADOPAGO_WEBHOOK_SECRET=...

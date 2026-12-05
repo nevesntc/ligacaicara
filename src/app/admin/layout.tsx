@@ -20,7 +20,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
       <header className="sticky top-0 z-30 border-b border-sky/10 bg-abyss/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2">
           <Link href="/admin" className="flex items-center gap-2">
-            <Image src="/logo.png" alt="" width={36} height={36} className="h-9 w-9" />
+            <Image src="/logo-96.webp" alt="" width={36} height={36} className="h-9 w-9" />
             <span className="display text-xl text-ball">Painel</span>
           </Link>
           <nav className="order-last -mx-1 flex w-full gap-1 overflow-x-auto px-1 scrollbar-none sm:order-none sm:w-auto sm:flex-1">

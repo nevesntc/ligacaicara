@@ -20,7 +20,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
       <section className="card relative overflow-hidden p-5 sm:p-8">
         <div className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-ball/10 blur-3xl" />
         <div className="flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
-          <Image src="/logo.png" alt="Escudo da Liga Caiçara FTV" width={160} height={160} priority className="h-32 w-32 drop-shadow-2xl sm:h-40 sm:w-40" />
+          <Image src="/logo-320.webp" alt="Escudo da Liga Caiçara FTV" width={160} height={160} priority className="h-32 w-32 drop-shadow-2xl sm:h-40 sm:w-40" />
           <div className="space-y-3">
             <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold">Torneio de futevôlei</p>
             <h1 className="display text-5xl leading-[0.9] text-white sm:text-6xl">
