@@ -16,6 +16,7 @@ if (existing.length) {
     .insert(tournaments)
     .values({
       name: "Liga Caiçara FTV",
+      slug: slugify("Liga Caiçara FTV"),
       location: "Praia do Arrastão",
       city: "São Sebastião - SP",
       startsOn: "2027-02-27",

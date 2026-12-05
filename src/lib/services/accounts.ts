@@ -1,7 +1,7 @@
 import "server-only";
-import { eq } from "drizzle-orm";
+import { and, asc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
-import { categories, registrations, userPhotos, users, type User } from "@/lib/db/schema";
+import { categories, pairs, registrations, userPhotos, users, type User } from "@/lib/db/schema";
 import { getDummyHash, hashPassword, verifyPassword } from "@/lib/auth/password";
 import { destroyAllSessions } from "@/lib/auth/session";
 import { DomainError } from "./errors";
@@ -142,4 +142,65 @@ export async function deleteAccount(userId: string): Promise<void> {
       photoUpdatedAt: null,
     })
     .where(eq(users.id, userId));
+}
+
+/* ─── Painel do admin ──────────────────────────────────────────── */
+
+export interface AthleteRow {
+  id: string;
+  name: string;
+  email: string;
+  phone: string | null;
+  createdAt: Date;
+  photoUpdatedAt: Date | null;
+  registrationCount: number;
+  paidCount: number;
+}
+
+/** Atletas cadastrados (sem admins e sem contas já removidas), com busca por nome ou e-mail. */
+export async function listAthletesForAdmin(search: string, limit = 100): Promise<AthleteRow[]> {
+  const term = search.trim().replace(/[\\%_]/g, (c) => `\\${c}`);
+  const filters = [eq(users.role, "participant"), ne(users.passwordHash, "disabled")];
+  if (term) filters.push(or(ilike(users.name, `%${term}%`), ilike(users.email, `%${term}%`))!);
+  const rows = await db()
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      phone: users.phone,
+      createdAt: users.createdAt,
+      photoUpdatedAt: users.photoUpdatedAt,
+      registrationCount: sql<number>`count(${registrations.id})::int`,
+      paidCount: sql<number>`count(${registrations.id}) filter (where ${registrations.status} = 'paid')::int`,
+    })
+    .from(users)
+    .leftJoin(registrations, eq(registrations.userId, users.id))
+    .where(and(...filters))
+    .groupBy(users.id)
+    .orderBy(asc(users.name))
+    .limit(limit);
+  return rows;
+}
+
+/**
+ * Remoção de atleta pelo admin. Mesma regra da exclusão pelo próprio atleta:
+ * sem pagamento, a conta e as inscrições somem; com pagamento, os dados
+ * pessoais são apagados e o registro do pagamento fica anônimo. Em ambos os
+ * casos o atleta sai das duplas e não consegue mais entrar.
+ */
+export async function removeAthleteByAdmin(userId: string): Promise<string> {
+  const user = await getUser(userId);
+  if (!user || user.passwordHash === "disabled") throw new DomainError("Atleta não encontrado.");
+  if (user.role === "admin") throw new DomainError("Contas de administrador não podem ser removidas por aqui.");
+  const regIds = (await db().select({ id: registrations.id }).from(registrations).where(eq(registrations.userId, userId))).map((r) => r.id);
+  if (regIds.length > 0) {
+    await db().update(pairs).set({ player1RegistrationId: null }).where(inArray(pairs.player1RegistrationId, regIds));
+    await db().update(pairs).set({ player2RegistrationId: null }).where(inArray(pairs.player2RegistrationId, regIds));
+    await db()
+      .update(registrations)
+      .set({ status: "cancelled", confirmedAt: null })
+      .where(and(inArray(registrations.id, regIds), ne(registrations.status, "paid")));
+  }
+  await deleteAccount(userId);
+  return `${user.name} foi removido(a).`;
 }

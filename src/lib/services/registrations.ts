@@ -1,8 +1,8 @@
 import "server-only";
-import { and, desc, eq, ilike, isNull, isNotNull, ne, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, isNull, isNotNull, ne, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db/client";
-import { categories, registrations, users, type RegistrationStatus } from "@/lib/db/schema";
+import { categories, pairs, registrations, tournaments, users, type RegistrationStatus } from "@/lib/db/schema";
 import { photoUrl } from "@/lib/domain/image";
 import type { PlayerInfo } from "@/lib/domain/types";
 import { createPreference, getPayment, type MercadoPagoPayment } from "@/lib/payments/mercadopago";
@@ -65,9 +65,15 @@ async function resolvePartner(userId: string, partner: PartnerChoice): Promise<{
 
 /** Cria (ou reaproveita) a inscrição pendente do atleta na categoria. */
 export async function createRegistration(userId: string, categoryId: string, partner: PartnerChoice): Promise<string> {
-  const [category] = await db().select().from(categories).where(eq(categories.id, categoryId)).limit(1);
-  if (!category) throw new DomainError("Categoria não encontrada.");
-  if (!category.registrationOpen || category.status !== "upcoming") throw new DomainError("As inscrições desta categoria estão encerradas.");
+  const [row] = await db()
+    .select({ category: categories, archived: tournaments.archived })
+    .from(categories)
+    .innerJoin(tournaments, eq(tournaments.id, categories.tournamentId))
+    .where(eq(categories.id, categoryId))
+    .limit(1);
+  if (!row) throw new DomainError("Categoria não encontrada.");
+  const { category } = row;
+  if (row.archived || !category.registrationOpen || category.status !== "upcoming") throw new DomainError("As inscrições desta categoria estão encerradas.");
   if (category.priceCents <= 0) throw new DomainError("O valor da inscrição ainda não foi definido pela organização.");
 
   const [existing] = await db()
@@ -184,6 +190,8 @@ export async function applyPayment(payment: MercadoPagoPayment): Promise<{ regis
 
 export interface AdminRegistrationFilter {
   categoryId?: string;
+  /** Só inscrições de eventos não arquivados. */
+  activeEventsOnly?: boolean;
   /** "awaiting" = pago, mas ainda sem conferência do admin. */
   status?: RegistrationStatus | "awaiting";
 }
@@ -191,6 +199,7 @@ export interface AdminRegistrationFilter {
 export async function listRegistrationsForAdmin(filter: AdminRegistrationFilter) {
   const conditions: SQL[] = [];
   if (filter.categoryId) conditions.push(eq(registrations.categoryId, filter.categoryId));
+  if (filter.activeEventsOnly) conditions.push(eq(tournaments.archived, false));
   if (filter.status === "awaiting") conditions.push(eq(registrations.status, "paid"), isNull(registrations.confirmedAt));
   else if (filter.status) conditions.push(eq(registrations.status, filter.status));
 
@@ -214,17 +223,41 @@ export async function listRegistrationsForAdmin(filter: AdminRegistrationFilter)
       userPhone: users.phone,
       categoryId: categories.id,
       categoryName: categories.name,
+      tournamentName: tournaments.name,
     })
     .from(registrations)
     .innerJoin(users, eq(users.id, registrations.userId))
     .innerJoin(categories, eq(categories.id, registrations.categoryId))
+    .innerJoin(tournaments, eq(tournaments.id, categories.tournamentId))
     .leftJoin(partner, eq(partner.id, registrations.partnerUserId))
     .where(conditions.length ? and(...conditions) : undefined)
     .orderBy(desc(registrations.createdAt));
 }
 
-/** Baixa manual (ex.: pagamento em dinheiro/Pix direto). Fica marcado como manual. */
-export async function setRegistrationStatusByAdmin(registrationId: string, status: RegistrationStatus): Promise<void> {
+/**
+ * Tira o atleta da dupla em que ele estiver (a dupla, os jogos e o nome dela
+ * ficam; o admin escolhe o substituto na aba Duplas). Devolve o nome da dupla.
+ */
+async function unlinkFromPair(registrationId: string): Promise<string | null> {
+  const [pair] = await db()
+    .select({ id: pairs.id, name: pairs.name, p1: pairs.player1RegistrationId })
+    .from(pairs)
+    .where(or(eq(pairs.player1RegistrationId, registrationId), eq(pairs.player2RegistrationId, registrationId)))
+    .limit(1);
+  if (!pair) return null;
+  await db()
+    .update(pairs)
+    .set(pair.p1 === registrationId ? { player1RegistrationId: null } : { player2RegistrationId: null })
+    .where(eq(pairs.id, pair.id));
+  return pair.name;
+}
+
+/**
+ * Mudança de situação pelo admin: baixa manual (pagamento em dinheiro/Pix
+ * direto, fica marcado como manual), cancelamento ou reabertura. Cancelar
+ * também tira o atleta da dupla. Devolve uma mensagem para o painel.
+ */
+export async function setRegistrationStatusByAdmin(registrationId: string, status: RegistrationStatus): Promise<string | void> {
   const [reg] = await db().select().from(registrations).where(eq(registrations.id, registrationId)).limit(1);
   if (!reg || reg.status === status) return;
   await db()
@@ -236,6 +269,22 @@ export async function setRegistrationStatusByAdmin(registrationId: string, statu
       confirmedAt: null,
     })
     .where(eq(registrations.id, registrationId));
+  if (status !== "cancelled") return;
+  const pairName = await unlinkFromPair(registrationId);
+  return pairName ? `Inscrição cancelada e atleta retirado da dupla "${pairName}". Escolha o substituto na aba Duplas.` : "Inscrição cancelada.";
+}
+
+/**
+ * Exclui a inscrição de vez. Inscrição paga precisa ser cancelada antes, para
+ * o admin não apagar um pagamento sem querer (o estorno é feito no Mercado Pago).
+ */
+export async function deleteRegistrationByAdmin(registrationId: string): Promise<string> {
+  const [reg] = await db().select({ status: registrations.status }).from(registrations).where(eq(registrations.id, registrationId)).limit(1);
+  if (!reg) throw new DomainError("Inscrição não encontrada.");
+  if (reg.status === "paid") throw new DomainError("Inscrição paga: cancele antes de excluir (o estorno, se houver, é feito no Mercado Pago).");
+  const pairName = await unlinkFromPair(registrationId);
+  await db().delete(registrations).where(eq(registrations.id, registrationId));
+  return pairName ? `Inscrição excluída e atleta retirado da dupla "${pairName}".` : "Inscrição excluída.";
 }
 
 /** Conferência do admin: inscrição paga e ok para jogar (ou volta para "em confirmação"). */

@@ -10,7 +10,8 @@ export const dynamic = "force-dynamic";
 const NAV = [
   { href: "/admin", label: "Resumo" },
   { href: "/admin/inscricoes", label: "Inscrições" },
-  { href: "/admin/evento", label: "Evento e categorias" },
+  { href: "/admin/eventos", label: "Eventos e categorias" },
+  { href: "/admin/atletas", label: "Atletas" },
 ];
 
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {

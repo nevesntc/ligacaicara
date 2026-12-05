@@ -11,7 +11,7 @@ import { PillTabs } from "@/components/ui/pill-tabs";
 import { CategoryStatusBadge } from "@/components/ui/status-badge";
 import { capitalize, formatDayMonth, formatWeekday } from "@/lib/format";
 import { loadCategoryBoard } from "@/lib/services/board";
-import { getCategoryBySlug } from "@/lib/services/catalog";
+import { getCategoryBySlug, getTournamentById } from "@/lib/services/catalog";
 import { firstParam, withParams } from "@/lib/url";
 
 export const dynamic = "force-dynamic";
@@ -35,8 +35,9 @@ export default async function CategoryPage({ params, searchParams }: PageProps<"
   const sp = await searchParams;
   const category = await getCategoryBySlug(slug);
   if (!category) notFound();
-  const board = await loadCategoryBoard(category.id);
+  const [board, event] = await Promise.all([loadCategoryBoard(category.id), getTournamentById(category.tournamentId)]);
   if (!board) notFound();
+  const eventHref = event && !event.archived ? `/evento/${event.slug}#categorias` : "/";
 
   const filters = {
     aba: firstParam(sp.aba),
@@ -52,6 +53,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps<"
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
         <div>
+          {event && <p className="text-xs font-bold uppercase tracking-[0.2em] text-gold">{event.name}</p>}
           <h1 className="display text-4xl leading-none text-white sm:text-5xl">{category.name}</h1>
           <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sky/70">
             <span>
@@ -60,7 +62,7 @@ export default async function CategoryPage({ params, searchParams }: PageProps<"
             <CategoryStatusBadge status={category.status} />
           </p>
         </div>
-        <Link href="/" className="btn btn-ghost shrink-0 px-3 py-2 text-sm">
+        <Link href={eventHref} className="btn btn-ghost shrink-0 px-3 py-2 text-sm">
           ← Categorias
         </Link>
       </div>

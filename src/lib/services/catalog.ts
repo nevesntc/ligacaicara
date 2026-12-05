@@ -1,16 +1,65 @@
 import "server-only";
-import { and, asc, count, eq, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { categories, matches, pairs, registrations, tournaments, type Category, type Tournament } from "@/lib/db/schema";
 
-/** Leitura do evento e das categorias (página inicial e listas). */
-export async function getTournament(): Promise<Tournament | null> {
-  const [row] = await db().select().from(tournaments).orderBy(asc(tournaments.startsOn)).limit(1);
+/** Leitura de eventos e categorias (site público, inscrição e painel). */
+
+export async function listTournaments({ includeArchived = false } = {}): Promise<Tournament[]> {
+  return db()
+    .select()
+    .from(tournaments)
+    .where(includeArchived ? undefined : eq(tournaments.archived, false))
+    .orderBy(desc(tournaments.startsOn));
+}
+
+/**
+ * Evento em destaque na página inicial: o próximo (ou em andamento) que não
+ * está arquivado; se todos já passaram, o mais recente.
+ */
+export async function getFeaturedTournament(today = new Date().toISOString().slice(0, 10)): Promise<Tournament | null> {
+  const [upcoming] = await db()
+    .select()
+    .from(tournaments)
+    .where(and(eq(tournaments.archived, false), gte(tournaments.endsOn, today)))
+    .orderBy(asc(tournaments.startsOn))
+    .limit(1);
+  if (upcoming) return upcoming;
+  const [latest] = await db().select().from(tournaments).where(eq(tournaments.archived, false)).orderBy(desc(tournaments.startsOn)).limit(1);
+  return latest ?? null;
+}
+
+export async function getTournamentBySlug(slug: string): Promise<Tournament | null> {
+  const [row] = await db().select().from(tournaments).where(eq(tournaments.slug, slug)).limit(1);
   return row ?? null;
 }
 
-export async function listCategories(): Promise<Category[]> {
-  return db().select().from(categories).orderBy(asc(categories.day), asc(categories.sortOrder), asc(categories.startTime));
+export async function getTournamentById(id: string): Promise<Tournament | null> {
+  const [row] = await db().select().from(tournaments).where(eq(tournaments.id, id)).limit(1);
+  return row ?? null;
+}
+
+export async function listCategories(tournamentId?: string): Promise<Category[]> {
+  return db()
+    .select()
+    .from(categories)
+    .where(tournamentId ? eq(categories.tournamentId, tournamentId) : undefined)
+    .orderBy(asc(categories.day), asc(categories.sortOrder), asc(categories.startTime));
+}
+
+export interface CategoryWithEvent extends Category {
+  tournamentName: string;
+}
+
+/** Categorias dos eventos ativos (não arquivados), com o nome do evento. */
+export async function listActiveCategoriesWithEvent(): Promise<CategoryWithEvent[]> {
+  const rows = await db()
+    .select({ category: categories, tournamentName: tournaments.name })
+    .from(categories)
+    .innerJoin(tournaments, eq(tournaments.id, categories.tournamentId))
+    .where(eq(tournaments.archived, false))
+    .orderBy(asc(tournaments.startsOn), asc(categories.day), asc(categories.sortOrder), asc(categories.startTime));
+  return rows.map((r) => ({ ...r.category, tournamentName: r.tournamentName }));
 }
 
 export async function getCategoryBySlug(slug: string): Promise<Category | null> {
@@ -29,8 +78,12 @@ export interface CategorySummary extends Category {
   championName: string | null;
 }
 
-export async function listCategorySummaries(): Promise<CategorySummary[]> {
-  const cats = await listCategories();
+export async function listCategorySummaries(tournamentId: string): Promise<CategorySummary[]> {
+  return summarizeCategories(await listCategories(tournamentId));
+}
+
+/** Acrescenta contagens (duplas, pagos) e campeão a uma lista de categorias. */
+export async function summarizeCategories<T extends Category>(cats: T[]): Promise<(T & CategorySummary)[]> {
   if (cats.length === 0) return [];
   const ids = cats.map((c) => c.id);
 

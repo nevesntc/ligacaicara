@@ -9,7 +9,14 @@ import { BRACKET_SIZES, type BracketSize } from "@/lib/domain/bracket";
 import * as catalog from "@/lib/services/admin-catalog";
 import * as competition from "@/lib/services/competition";
 import { DomainError } from "@/lib/services/errors";
-import { setRegistrationConfirmed, setRegistrationStatusByAdmin, syncPaymentFromMercadoPago } from "@/lib/services/registrations";
+import { removeAthleteByAdmin } from "@/lib/services/accounts";
+import { getCategoryById, getTournamentById } from "@/lib/services/catalog";
+import {
+  deleteRegistrationByAdmin,
+  setRegistrationConfirmed,
+  setRegistrationStatusByAdmin,
+  syncPaymentFromMercadoPago,
+} from "@/lib/services/registrations";
 import { firstError, intWithDefault, optionalInt, uuidSchema } from "@/lib/validation";
 
 /**
@@ -55,17 +62,43 @@ const checkbox = z
 
 /* ─── Evento e categorias ──────────────────────────────────────── */
 
-export const saveTournamentAction = adminAction(
-  z.object({
-    id: uuidSchema,
-    name: text(80).min(3),
-    location: text(120).min(2),
-    city: text(80).min(2),
-    startsOn: isoDate,
-    endsOn: isoDate,
-    description: nullableText(500),
-  }),
-  async ({ id, ...data }) => catalog.updateTournament(id, data),
+const tournamentFields = {
+  name: text(80).min(3, "Nome muito curto."),
+  location: text(120).min(2, "Informe o local."),
+  city: text(80).min(2, "Informe a cidade."),
+  startsOn: isoDate,
+  endsOn: isoDate,
+  description: nullableText(500),
+};
+
+export const createTournamentAction = adminAction(z.object(tournamentFields), async (data) => {
+  const id = await catalog.createTournament(data);
+  revalidatePath("/", "layout");
+  redirect(`/admin/eventos/${id}`);
+});
+
+export const saveTournamentAction = adminAction(z.object({ id: uuidSchema, ...tournamentFields }), async ({ id, ...data }) =>
+  catalog.updateTournament(id, data),
+);
+
+export const setTournamentArchivedAction = adminAction(
+  z.object({ id: uuidSchema, archived: z.enum(["true", "false"]) }),
+  async ({ id, archived }) => {
+    await catalog.setTournamentArchived(id, archived === "true");
+    return archived === "true" ? "Evento arquivado: saiu do site e das inscrições." : "Evento reativado.";
+  },
+);
+
+export const deleteTournamentAction = adminAction(
+  z.object({ id: uuidSchema, confirmName: text(80) }),
+  async ({ id, confirmName }) => {
+    const event = await getTournamentById(id);
+    if (!event) return "Evento já foi excluído.";
+    if (confirmName !== event.name) throw new DomainError("Para excluir, digite o nome do evento exatamente como está.");
+    await catalog.deleteTournament(id);
+    revalidatePath("/", "layout");
+    redirect("/admin/eventos");
+  },
 );
 
 const categoryFields = {
@@ -93,9 +126,10 @@ export const updateCategoryAction = adminAction(z.object({ id: uuidSchema, ...ca
 );
 
 export const deleteCategoryAction = adminAction(z.object({ id: uuidSchema }), async ({ id }) => {
+  const category = await getCategoryById(id);
   await catalog.deleteCategory(id);
   revalidatePath("/", "layout");
-  redirect("/admin/evento");
+  redirect(category ? `/admin/eventos/${category.tournamentId}` : "/admin/eventos");
 });
 
 /* ─── Inscrições ───────────────────────────────────────────────── */
@@ -103,6 +137,10 @@ export const deleteCategoryAction = adminAction(z.object({ id: uuidSchema }), as
 export const setRegistrationStatusAction = adminAction(
   z.object({ registrationId: uuidSchema, status: z.enum(["pending", "paid", "cancelled"]) }),
   async ({ registrationId, status }) => setRegistrationStatusByAdmin(registrationId, status),
+);
+
+export const deleteRegistrationAction = adminAction(z.object({ registrationId: uuidSchema }), async ({ registrationId }) =>
+  deleteRegistrationByAdmin(registrationId),
 );
 
 export const setRegistrationConfirmedAction = adminAction(
@@ -117,6 +155,10 @@ export const resyncPaymentAction = adminAction(z.object({ paymentId: z.string().
   const result = await syncPaymentFromMercadoPago(paymentId);
   return result ? `Status atualizado: ${result.status}` : "Pagamento não corresponde a nenhuma inscrição.";
 });
+
+/* ─── Atletas ──────────────────────────────────────────────────── */
+
+export const removeAthleteAction = adminAction(z.object({ userId: uuidSchema }), async ({ userId }) => removeAthleteByAdmin(userId));
 
 /* ─── Duplas ───────────────────────────────────────────────────── */
 

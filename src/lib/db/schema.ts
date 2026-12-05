@@ -73,6 +73,10 @@ export const sessions = pgTable(
 export const tournaments = pgTable("tournaments", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: text("name").notNull(),
+  /** Endereço público do evento: /evento/{slug}. */
+  slug: text("slug").notNull().unique(),
+  /** Evento arquivado: some do site e das inscrições, mas os dados ficam guardados. */
+  archived: boolean("archived").notNull().default(false),
   location: text("location").notNull(),
   city: text("city").notNull(),
   startsOn: date("starts_on").notNull(),

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { requireUser } from "@/lib/auth/guards";
 import { capitalize, formatDayMonth, formatWeekday } from "@/lib/format";
-import { listCategories } from "@/lib/services/catalog";
+import { listActiveCategoriesWithEvent } from "@/lib/services/catalog";
 import { listUserRegistrations } from "@/lib/services/registrations";
 import { EnrollForm } from "../forms";
 
@@ -10,14 +10,16 @@ export const metadata: Metadata = { title: "Inscrição" };
 
 export default async function EnrollPage() {
   const user = await requireUser("/minha-conta/inscricao");
-  const [categories, regs] = await Promise.all([listCategories(), listUserRegistrations(user.id)]);
+  const [categories, regs] = await Promise.all([listActiveCategoriesWithEvent(), listUserRegistrations(user.id)]);
   const paidSlugs = new Set(regs.filter((r) => r.status === "paid").map((r) => r.categorySlug));
 
-  const options = categories
-    .filter((c) => c.registrationOpen && c.status === "upcoming" && c.priceCents > 0 && !paidSlugs.has(c.slug))
+  const open = categories.filter((c) => c.registrationOpen && c.status === "upcoming" && c.priceCents > 0 && !paidSlugs.has(c.slug));
+  // Com mais de um evento aberto, o nome do evento entra no rótulo da categoria.
+  const multipleEvents = new Set(open.map((c) => c.tournamentId)).size > 1;
+  const options = open
     .map((c) => ({
       id: c.id,
-      name: c.name,
+      name: multipleEvents ? `${c.tournamentName} · ${c.name}` : c.name,
       when: `${capitalize(formatWeekday(c.day))} ${formatDayMonth(c.day)} · ${c.startTime}`,
       priceCents: c.priceCents,
     }));

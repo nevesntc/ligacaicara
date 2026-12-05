@@ -15,6 +15,13 @@
       "when": 1796414866162,
       "tag": "0001_fotos_parceiro_confirmacao",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796502228377,
+      "tag": "0002_eventos",
+      "breakpoints": true
     }
   ]
 }
