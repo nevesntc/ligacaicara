@@ -1,0 +1,73 @@
+# Checagens (lint, tipos, migrações, testes, build).
+# É chamado pelo deploy.yml em todo PR e push na main (não dispara sozinho,
+# para não rodar duas vezes). Também dá para rodar à mão em Actions > CI.
+# Não usa nenhum segredo: o banco é um Postgres descartável criado pelo próprio
+# GitHub Actions, então é seguro mesmo com o repositório público.
+name: CI
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Lint, tipos, testes e build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: liga_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Valores fictícios só para o CI. Nada aqui é segredo.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/liga_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/liga_test
+      APP_URL: http://localhost:3000
+      SESSION_TTL_HOURS: "8"
+      MERCADOPAGO_ACCESS_TOKEN: TEST-ci-placeholder
+      MERCADOPAGO_WEBHOOK_SECRET: ci-placeholder
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Checagem de tipos
+        run: npm run typecheck
+
+      - name: Aplicar migrações no banco de teste
+        run: npm run db:migrate
+
+      - name: Seed (valida o script)
+        run: npm run db:seed
+
+      - name: Testes
+        run: npm test
+
+      - name: Build
+        run: npm run build

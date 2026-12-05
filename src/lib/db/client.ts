@@ -22,6 +22,9 @@ function createDb(): Database {
     idleTimeoutMillis: 10_000,
     ssl: /localhost|127\.0\.0\.1/.test(url) ? undefined : { rejectUnauthorized: true },
   });
+  // O Neon derruba conexões ociosas (scale-to-zero). Sem este handler, o erro
+  // de uma conexão parada no pool vira uncaughtException e derruba a função.
+  pool.on("error", (err) => console.error("[db] conexão ociosa encerrada:", err.message));
   return drizzle(pool, { schema });
 }
 

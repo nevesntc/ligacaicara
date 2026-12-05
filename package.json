@@ -13,9 +13,14 @@
     "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.mts",
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed.mts",
     "admin:create": "tsx --env-file-if-exists=.env.local scripts/create-admin.mts",
-    "db:seed-demo": "tsx --env-file-if-exists=.env.local scripts/seed-demo.mts"
+    "db:migrate:prod": "tsx --env-file=.env.neon.local scripts/migrate.mts",
+    "db:seed:prod": "tsx --env-file=.env.neon.local scripts/seed.mts",
+    "admin:create:prod": "tsx --env-file=.env.neon.local scripts/create-admin.mts",
+    "db:seed-demo":"tsx --env-file-if-exists=.env.local scripts/seed-demo.mts"
   },
   "dependencies": {
+    "@neon/config": "^1.14.17",
+    "@neon/env": "^2.1.20",
     "drizzle-orm": "^0.45.4",
     "next": "16.5.0",
     "pg": "^8.23.1",

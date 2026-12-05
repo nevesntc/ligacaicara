@@ -29,10 +29,9 @@ Site do torneio de futevôlei **Liga Caiçara** (27 e 28 de fevereiro · Praia d
 2. Em **Credenciais**, copie o *Access Token* (use o de **teste** primeiro) → `MERCADOPAGO_ACCESS_TOKEN`.
 3. Em **Webhooks**, cadastre a URL `https://SEU-DOMINIO/api/webhooks/mercadopago`, marque o evento **Pagamentos** e copie a **assinatura secreta** → `MERCADOPAGO_WEBHOOK_SECRET`.
 
-### 3. Vercel
-1. Importe o repositório em <https://vercel.com/new>.
-2. Em *Settings → Environment Variables* cadastre as variáveis abaixo.
-3. Faça o deploy e ajuste `APP_URL` para o domínio final (ex.: `https://ligacaicara.vercel.app`).
+### 3. Vercel + GitHub Actions
+O deploy é feito pelo GitHub Actions (CI → migração → deploy). O passo a passo de
+Vercel, segredos e ambientes de produção/preview está em [`docs/deploy.md`](docs/deploy.md).
 
 ### Variáveis de ambiente
 
