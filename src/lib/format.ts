@@ -29,8 +29,9 @@ export const CATEGORY_STATUS_LABEL = {
 export const REGISTRATION_STATUS_LABEL = {
   pending: "Aguardando pagamento",
   awaiting: "Pago · em confirmação",
-  paid: "Confirmado",
+  paid: "Pago · confirmado",
   cancelled: "Cancelada",
+  refunded: "Reembolsado / estornado",
 } as const;
 
 /** "27 e 28 de fevereiro" (ou "30 de janeiro a 1 de fevereiro"). */

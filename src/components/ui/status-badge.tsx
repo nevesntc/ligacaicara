@@ -12,6 +12,7 @@ const REGISTRATION_STYLE: Record<RegistrationStatus | "awaiting", string> = {
   awaiting: "bg-sky/10 text-sky ring-sky/40",
   paid: "bg-emerald-400/10 text-emerald-300 ring-emerald-400/30",
   cancelled: "bg-red-400/10 text-red-300 ring-red-400/30",
+  refunded: "bg-fuchsia-400/10 text-fuchsia-300 ring-fuchsia-400/30",
 };
 
 const base = "inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider ring-1 whitespace-nowrap";

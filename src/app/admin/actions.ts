@@ -152,7 +152,7 @@ export const setRegistrationConfirmedAction = adminAction(
 );
 
 export const resyncPaymentAction = adminAction(z.object({ paymentId: z.string().regex(/^\d+$/) }), async ({ paymentId }) => {
-  const result = await syncPaymentFromMercadoPago(paymentId);
+  const result = await syncPaymentFromMercadoPago(paymentId, "admin");
   return result ? `Status atualizado: ${result.status}` : "Pagamento não corresponde a nenhuma inscrição.";
 });
 
@@ -174,6 +174,11 @@ export const createPairAction = adminAction(
     await competition.createPair(data);
     return "Dupla criada.";
   },
+);
+
+export const assignPairPlayerAction = adminAction(
+  z.object({ pairId: uuidSchema, registrationId: uuidSchema }),
+  async ({ pairId, registrationId }) => competition.assignPairPlayer(pairId, registrationId),
 );
 
 export const updatePairAction = adminAction(

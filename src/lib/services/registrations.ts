@@ -1,9 +1,10 @@
 import "server-only";
-import { and, desc, eq, ilike, isNull, isNotNull, ne, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, ilike, inArray, isNull, isNotNull, ne, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "@/lib/db/client";
-import { categories, pairs, registrations, tournaments, users, type RegistrationStatus } from "@/lib/db/schema";
+import { categories, pairs, paymentEvents, registrations, tournaments, users, type RegistrationStatus } from "@/lib/db/schema";
 import { photoUrl } from "@/lib/domain/image";
+import { registrationStatusFor } from "@/lib/domain/payment-status";
 import type { PlayerInfo } from "@/lib/domain/types";
 import { createPreference, getPayment, type MercadoPagoPayment } from "@/lib/payments/mercadopago";
 import { DomainError } from "./errors";
@@ -56,7 +57,11 @@ export interface PartnerChoice {
 async function resolvePartner(userId: string, partner: PartnerChoice): Promise<{ partnerUserId: string | null; partnerName: string | null }> {
   if (partner.userId) {
     if (partner.userId === userId) throw new DomainError("Escolha outra pessoa como parceiro(a).");
-    const [found] = await db().select({ id: users.id, name: users.name }).from(users).where(eq(users.id, partner.userId)).limit(1);
+    const [found] = await db()
+      .select({ id: users.id, name: users.name })
+      .from(users)
+      .where(and(eq(users.id, partner.userId), eq(users.role, "participant")))
+      .limit(1);
     if (!found) throw new DomainError("Parceiro(a) não encontrado.");
     return { partnerUserId: found.id, partnerName: found.name };
   }
@@ -65,6 +70,8 @@ async function resolvePartner(userId: string, partner: PartnerChoice): Promise<{
 
 /** Cria (ou reaproveita) a inscrição pendente do atleta na categoria. */
 export async function createRegistration(userId: string, categoryId: string, partner: PartnerChoice): Promise<string> {
+  const [account] = await db().select({ role: users.role }).from(users).where(eq(users.id, userId)).limit(1);
+  if (account?.role === "admin") throw new DomainError("Contas de organizador não se inscrevem nos torneios. Use uma conta de atleta.");
   const [row] = await db()
     .select({ category: categories, archived: tournaments.archived })
     .from(categories)
@@ -102,19 +109,22 @@ export async function createRegistration(userId: string, categoryId: string, par
 /** Gera o link de pagamento do Mercado Pago para uma inscrição pendente do próprio usuário. */
 export async function startCheckout(registrationId: string, userId: string): Promise<string> {
   const [row] = await db()
-    .select({ reg: registrations, categoryName: categories.name, userName: users.name, userEmail: users.email })
+    .select({ reg: registrations, categoryName: categories.name, eventName: tournaments.name, archived: tournaments.archived, userName: users.name, userEmail: users.email })
     .from(registrations)
     .innerJoin(categories, eq(categories.id, registrations.categoryId))
+    .innerJoin(tournaments, eq(tournaments.id, categories.tournamentId))
     .innerJoin(users, eq(users.id, registrations.userId))
     .where(and(eq(registrations.id, registrationId), eq(registrations.userId, userId)))
     .limit(1);
   if (!row) throw new DomainError("Inscrição não encontrada.");
   if (row.reg.status !== "pending") throw new DomainError("Esta inscrição não está aguardando pagamento.");
+  if (row.archived) throw new DomainError("Este evento não está mais recebendo inscrições.");
 
+  // Um checkout por inscrição: o item leva o evento e a categoria, e o valor é o da categoria.
   const preference = await createPreference({
     registrationId,
-    title: `Inscrição Liga Caiçara — ${row.categoryName}`,
-    description: `Inscrição individual na categoria ${row.categoryName}`,
+    title: `${row.eventName} · ${row.categoryName}`,
+    description: `Inscrição individual em ${row.categoryName} (${row.eventName})`,
     amountCents: row.reg.amountCents,
     payerEmail: row.userEmail,
     payerName: row.userName,
@@ -134,42 +144,59 @@ export async function cancelOwnRegistration(registrationId: string, userId: stri
 
 /* ─── Pagamentos (webhook e retorno) ───────────────────────────── */
 
-const MP_TO_STATUS: Record<string, RegistrationStatus | null> = {
-  approved: "paid",
-  authorized: "pending",
-  pending: "pending",
-  in_process: "pending",
-  in_mediation: "paid",
-  rejected: "pending", // o atleta pode tentar pagar de novo
-  cancelled: "pending",
-  refunded: "cancelled",
-  charged_back: "cancelled",
-};
+export type PaymentSource = "webhook" | "retorno" | "admin";
 
 /**
  * Consulta o pagamento na API do Mercado Pago (fonte da verdade) e atualiza a inscrição.
  * Idempotente: pode ser chamado várias vezes para o mesmo pagamento.
  */
-export async function syncPaymentFromMercadoPago(paymentId: string): Promise<{ registrationId: string; status: RegistrationStatus } | null> {
+export async function syncPaymentFromMercadoPago(
+  paymentId: string,
+  source: PaymentSource = "webhook",
+): Promise<{ registrationId: string; status: RegistrationStatus } | null> {
   const payment = await getPayment(paymentId);
-  return applyPayment(payment);
+  return applyPayment(payment, source);
 }
 
-export async function applyPayment(payment: MercadoPagoPayment): Promise<{ registrationId: string; status: RegistrationStatus } | null> {
+export async function applyPayment(
+  payment: MercadoPagoPayment,
+  source: PaymentSource = "webhook",
+): Promise<{ registrationId: string; status: RegistrationStatus } | null> {
   const registrationId = payment.externalReference;
   if (!registrationId || !/^[0-9a-f-]{36}$/i.test(registrationId)) return null;
 
   const [reg] = await db().select().from(registrations).where(eq(registrations.id, registrationId)).limit(1);
   if (!reg) return null;
 
-  // Uma tentativa diferente (ex.: recusada) não desfaz uma inscrição já paga.
+  const amountCents = Math.round(payment.transactionAmount * 100);
+  const refundedCents = Math.round(payment.refundedAmount * 100);
+
+  // Histórico: registra só quando algo muda (o webhook costuma repetir a mesma notificação).
+  const [last] = await db()
+    .select()
+    .from(paymentEvents)
+    .where(and(eq(paymentEvents.registrationId, registrationId), eq(paymentEvents.mpPaymentId, payment.id)))
+    .orderBy(desc(paymentEvents.createdAt))
+    .limit(1);
+  const changed = !last || last.status !== payment.status || last.statusDetail !== payment.statusDetail || last.refundedCents !== refundedCents;
+  if (changed) {
+    await db().insert(paymentEvents).values({
+      registrationId,
+      mpPaymentId: payment.id,
+      status: payment.status,
+      statusDetail: payment.statusDetail,
+      amountCents,
+      refundedCents,
+      source,
+    });
+  }
+
+  // Uma tentativa diferente (ex.: recusada) não desfaz uma inscrição já paga por outro pagamento.
   if (reg.status === "paid" && reg.mpPaymentId && reg.mpPaymentId !== payment.id) {
     return { registrationId, status: reg.status };
   }
 
-  let next = MP_TO_STATUS[payment.status] ?? reg.status;
-  // Confere o valor pago contra o valor da inscrição.
-  if (next === "paid" && Math.round(payment.transactionAmount * 100) < reg.amountCents) next = "pending";
+  const next = registrationStatusFor({ mpStatus: payment.status, paidCents: amountCents, expectedCents: reg.amountCents }, reg.status);
 
   await db()
     .update(registrations)
@@ -177,19 +204,32 @@ export async function applyPayment(payment: MercadoPagoPayment): Promise<{ regis
       status: next,
       mpPaymentId: payment.id,
       mpStatus: payment.status,
+      mpStatusDetail: payment.statusDetail,
+      mpUpdatedAt: new Date(),
       paidManually: false,
       confirmedAt: next === "paid" ? reg.confirmedAt : null,
-      paidAt: next === "paid" ? reg.paidAt ?? (payment.dateApproved ? new Date(payment.dateApproved) : new Date()) : null,
+      paidAt: next === "paid" ? reg.paidAt ?? (payment.dateApproved ? new Date(payment.dateApproved) : new Date()) : next === "refunded" ? reg.paidAt : null,
     })
     .where(eq(registrations.id, registrationId));
 
   return { registrationId, status: next };
 }
 
+/** Histórico de pagamento de várias inscrições (painel), do mais novo para o mais antigo. */
+export async function listPaymentEvents(registrationIds: string[]) {
+  if (registrationIds.length === 0) return [];
+  return db()
+    .select()
+    .from(paymentEvents)
+    .where(inArray(paymentEvents.registrationId, registrationIds))
+    .orderBy(desc(paymentEvents.createdAt));
+}
+
 /* ─── Admin ────────────────────────────────────────────────────── */
 
 export interface AdminRegistrationFilter {
   categoryId?: string;
+  tournamentId?: string;
   /** Só inscrições de eventos não arquivados. */
   activeEventsOnly?: boolean;
   /** "awaiting" = pago, mas ainda sem conferência do admin. */
@@ -200,6 +240,7 @@ export async function listRegistrationsForAdmin(filter: AdminRegistrationFilter)
   const conditions: SQL[] = [];
   if (filter.categoryId) conditions.push(eq(registrations.categoryId, filter.categoryId));
   if (filter.activeEventsOnly) conditions.push(eq(tournaments.archived, false));
+  if (filter.tournamentId) conditions.push(eq(categories.tournamentId, filter.tournamentId));
   if (filter.status === "awaiting") conditions.push(eq(registrations.status, "paid"), isNull(registrations.confirmedAt));
   else if (filter.status) conditions.push(eq(registrations.status, filter.status));
 
@@ -212,12 +253,16 @@ export async function listRegistrationsForAdmin(filter: AdminRegistrationFilter)
       partnerName: registrations.partnerName,
       mpPaymentId: registrations.mpPaymentId,
       mpStatus: registrations.mpStatus,
+      mpStatusDetail: registrations.mpStatusDetail,
+      mpUpdatedAt: registrations.mpUpdatedAt,
       paidAt: registrations.paidAt,
       paidManually: registrations.paidManually,
       confirmedAt: registrations.confirmedAt,
       partnerUserId: registrations.partnerUserId,
       partnerRegisteredName: partner.name,
       createdAt: registrations.createdAt,
+      userId: users.id,
+      userPhotoUpdatedAt: users.photoUpdatedAt,
       userName: users.name,
       userEmail: users.email,
       userPhone: users.phone,

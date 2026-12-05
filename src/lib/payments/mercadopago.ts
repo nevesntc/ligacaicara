@@ -23,9 +23,11 @@ export interface Preference {
 
 export interface MercadoPagoPayment {
   id: string;
-  status: string; // approved | pending | in_process | rejected | cancelled | refunded | charged_back
+  status: string; // approved | pending | in_process | in_mediation | rejected | cancelled | refunded | charged_back
+  statusDetail: string | null;
   externalReference: string | null;
   transactionAmount: number;
+  refundedAmount: number;
   dateApproved: string | null;
 }
 
@@ -89,15 +91,19 @@ export async function getPayment(paymentId: string): Promise<MercadoPagoPayment>
   const data = await request<{
     id: number;
     status: string;
+    status_detail?: string | null;
     external_reference: string | null;
     transaction_amount: number;
+    transaction_amount_refunded?: number | null;
     date_approved: string | null;
   }>(`/v1/payments/${paymentId}`);
   return {
     id: String(data.id),
     status: data.status,
+    statusDetail: data.status_detail ?? null,
     externalReference: data.external_reference,
     transactionAmount: data.transaction_amount,
+    refundedAmount: data.transaction_amount_refunded ?? 0,
     dateApproved: data.date_approved,
   };
 }

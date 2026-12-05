@@ -22,8 +22,8 @@ export default async function AccountPage() {
   const [user, history] = await Promise.all([getUser(session.id), getAthleteHistory(session.id)]);
   if (!user) return null;
 
-  const active = history.filter((h) => h.categoryStatus !== "finished" && h.status !== "cancelled");
-  const past = history.filter((h) => h.categoryStatus === "finished" || h.status === "cancelled");
+  const active = history.filter((h) => h.categoryStatus !== "finished" && h.status !== "cancelled" && h.status !== "refunded");
+  const past = history.filter((h) => h.categoryStatus === "finished" || h.status === "cancelled" || h.status === "refunded");
   const played = history.filter((h) => h.pairName);
   const podiums = history.filter((h) => h.placement?.podium).length;
 

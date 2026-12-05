@@ -112,7 +112,8 @@ export const categories = pgTable(
 
 /* ─── Inscrições e pagamentos ──────────────────────────────────── */
 
-export const registrationStatus = pgEnum("registration_status", ["pending", "paid", "cancelled"]);
+/** refunded = pagamento devolvido (reembolso ou estorno/chargeback no Mercado Pago). */
+export const registrationStatus = pgEnum("registration_status", ["pending", "paid", "cancelled", "refunded"]);
 
 export const registrations = pgTable(
   "registrations",
@@ -132,6 +133,9 @@ export const registrations = pgTable(
     mpPreferenceId: text("mp_preference_id"),
     mpPaymentId: text("mp_payment_id"),
     mpStatus: text("mp_status"),
+    /** Detalhe do Mercado Pago (ex.: cc_rejected_insufficient_amount, partially_refunded). */
+    mpStatusDetail: text("mp_status_detail"),
+    mpUpdatedAt: timestamp("mp_updated_at", { withTimezone: true }),
     paidAt: timestamp("paid_at", { withTimezone: true }),
     paidManually: boolean("paid_manually").notNull().default(false),
     /** Conferência do admin depois do pagamento (dupla/categoria ok). Pago sem isso = "em confirmação". */
@@ -142,6 +146,28 @@ export const registrations = pgTable(
     uniqueIndex("registrations_user_category_uq").on(t.userId, t.categoryId),
     index("registrations_category_status_idx").on(t.categoryId, t.status),
   ],
+);
+
+/**
+ * Histórico de pagamento: cada consulta ao Mercado Pago (webhook, retorno do
+ * checkout ou "consultar" no painel) que muda alguma coisa vira uma linha.
+ */
+export const paymentEvents = pgTable(
+  "payment_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    registrationId: uuid("registration_id")
+      .notNull()
+      .references(() => registrations.id, { onDelete: "cascade" }),
+    mpPaymentId: text("mp_payment_id").notNull(),
+    status: text("status").notNull(),
+    statusDetail: text("status_detail"),
+    amountCents: integer("amount_cents").notNull(),
+    refundedCents: integer("refunded_cents").notNull().default(0),
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("payment_events_registration_idx").on(t.registrationId, t.createdAt)],
 );
 
 /* ─── Competição ───────────────────────────────────────────────── */
@@ -264,6 +290,7 @@ export type User = typeof users.$inferSelect;
 export type Tournament = typeof tournaments.$inferSelect;
 export type Category = typeof categories.$inferSelect;
 export type Registration = typeof registrations.$inferSelect;
+export type PaymentEvent = typeof paymentEvents.$inferSelect;
 export type Group = typeof groups.$inferSelect;
 export type Pair = typeof pairs.$inferSelect;
 export type Match = typeof matches.$inferSelect;

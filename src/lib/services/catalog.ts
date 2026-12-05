@@ -49,17 +49,18 @@ export async function listCategories(tournamentId?: string): Promise<Category[]>
 
 export interface CategoryWithEvent extends Category {
   tournamentName: string;
+  tournamentSlug: string;
 }
 
 /** Categorias dos eventos ativos (não arquivados), com o nome do evento. */
 export async function listActiveCategoriesWithEvent(): Promise<CategoryWithEvent[]> {
   const rows = await db()
-    .select({ category: categories, tournamentName: tournaments.name })
+    .select({ category: categories, tournamentName: tournaments.name, tournamentSlug: tournaments.slug })
     .from(categories)
     .innerJoin(tournaments, eq(tournaments.id, categories.tournamentId))
     .where(eq(tournaments.archived, false))
     .orderBy(asc(tournaments.startsOn), asc(categories.day), asc(categories.sortOrder), asc(categories.startTime));
-  return rows.map((r) => ({ ...r.category, tournamentName: r.tournamentName }));
+  return rows.map((r) => ({ ...r.category, tournamentName: r.tournamentName, tournamentSlug: r.tournamentSlug }));
 }
 
 export async function getCategoryBySlug(slug: string): Promise<Category | null> {

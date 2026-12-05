@@ -16,10 +16,10 @@ export default async function PaymentReturnPage({ searchParams }: PageProps<"/in
   const sp = await searchParams;
   const paymentId = firstParam(sp.payment_id) ?? firstParam(sp.collection_id);
 
-  let status: "paid" | "pending" | "cancelled" | "unknown" = "unknown";
+  let status: "paid" | "pending" | "cancelled" | "refunded" | "unknown" = "unknown";
   if (paymentId && /^\d+$/.test(paymentId)) {
     try {
-      const result = await syncPaymentFromMercadoPago(paymentId);
+      const result = await syncPaymentFromMercadoPago(paymentId, "retorno");
       const mine = result && (await listUserRegistrations(user.id)).some((r) => r.id === result.registrationId);
       if (result && mine) status = result.status;
     } catch (error) {
@@ -30,7 +30,8 @@ export default async function PaymentReturnPage({ searchParams }: PageProps<"/in
   const content = {
     paid: { icon: "✅", title: "Pagamento confirmado!", text: "Sua inscrição está garantida. A organização vai montar as duplas e divulgar os grupos." },
     pending: { icon: "⏳", title: "Pagamento em análise", text: "Assim que o Mercado Pago confirmar, sua inscrição muda para “Pago” automaticamente." },
-    cancelled: { icon: "↩️", title: "Pagamento estornado", text: "Este pagamento foi devolvido. Fale com a organização se tiver dúvidas." },
+    cancelled: { icon: "✖️", title: "Inscrição cancelada", text: "Esta inscrição foi cancelada. Fale com a organização se tiver dúvidas." },
+    refunded: { icon: "↩️", title: "Pagamento devolvido", text: "Este pagamento foi reembolsado ou estornado. Fale com a organização se tiver dúvidas." },
     unknown: { icon: "ℹ️", title: "Estamos verificando seu pagamento", text: "Confira o status em Minha conta em alguns instantes." },
   }[status];
 

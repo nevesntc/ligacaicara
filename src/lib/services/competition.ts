@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, inArray, isNotNull, isNull, max, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, ne, or } from "drizzle-orm";
 import { db, type DbExecutor } from "@/lib/db/client";
 import {
   groups,
@@ -20,7 +20,7 @@ import { DomainError } from "./errors";
 /* ─── Duplas ───────────────────────────────────────────────────── */
 
 /** Inscrições pagas da categoria que ainda não estão em nenhuma dupla. */
-export async function listUnpairedPaidRegistrations(categoryId: string) {
+export async function listUnpairedRegistrations(categoryId: string) {
   const paired = db()
     .select({ id: pairs.player1RegistrationId })
     .from(pairs)
@@ -42,17 +42,18 @@ export async function listUnpairedPaidRegistrations(categoryId: string) {
       partnerUserId: registrations.partnerUserId,
       partnerName: registrations.partnerName,
       confirmedAt: registrations.confirmedAt,
+      status: registrations.status,
     })
     .from(registrations)
     .innerJoin(users, eq(users.id, registrations.userId))
-    .where(and(eq(registrations.categoryId, categoryId), eq(registrations.status, "paid")))
-    .orderBy(asc(users.name));
+    .where(and(eq(registrations.categoryId, categoryId), inArray(registrations.status, ["paid", "pending"])))
+    .orderBy(desc(registrations.status), asc(users.name));
   return rows
     .filter((r) => !pairedIds.includes(r.id))
     .map(({ photoUpdatedAt, ...r }) => ({ ...r, photoUrl: photoUrl(r.userId, photoUpdatedAt) }));
 }
 
-export type UnpairedRegistration = Awaited<ReturnType<typeof listUnpairedPaidRegistrations>>[number];
+export type UnpairedRegistration = Awaited<ReturnType<typeof listUnpairedRegistrations>>[number];
 
 /** Duplas sugeridas: quando um atleta pago indicou outro atleta cadastrado que também pagou na categoria. */
 export function suggestPairs(unpaired: UnpairedRegistration[]): [UnpairedRegistration, UnpairedRegistration][] {
@@ -89,7 +90,7 @@ export async function createPair(input: PairInput): Promise<void> {
       .where(inArray(registrations.id, regIds));
     if (regs.length !== regIds.length) throw new DomainError("Inscrição não encontrada.");
     if (regs.some((r) => r.categoryId !== input.categoryId)) throw new DomainError("Atleta inscrito em outra categoria.");
-    if (regs.some((r) => r.status !== "paid")) throw new DomainError("Só atletas com pagamento confirmado podem formar dupla.");
+    if (regs.some((r) => r.status !== "paid" && r.status !== "pending")) throw new DomainError("Inscrição cancelada ou reembolsada não pode formar dupla.");
     const taken = await db()
       .select({ id: pairs.id })
       .from(pairs)
@@ -110,14 +111,41 @@ export async function createPair(input: PairInput): Promise<void> {
       player1RegistrationId: input.player1RegistrationId,
       player2RegistrationId: input.player2RegistrationId,
     });
-    // Montar a dupla é a conferência do admin: as inscrições passam a "Confirmado".
+    // Montar a dupla é a conferência do admin: as inscrições pagas passam a "Confirmado".
     if (regIds.length) {
       await tx
         .update(registrations)
         .set({ confirmedAt: new Date() })
-        .where(and(inArray(registrations.id, regIds), isNull(registrations.confirmedAt)));
+        .where(and(inArray(registrations.id, regIds), eq(registrations.status, "paid"), isNull(registrations.confirmedAt)));
     }
   });
+}
+
+/** Coloca um atleta na vaga livre de uma dupla (ex.: substituto de quem cancelou). */
+export async function assignPairPlayer(pairId: string, registrationId: string): Promise<string> {
+  const [pair] = await db().select().from(pairs).where(eq(pairs.id, pairId)).limit(1);
+  if (!pair) throw new DomainError("Dupla não encontrada.");
+  const slot = !pair.player1RegistrationId ? "player1RegistrationId" : !pair.player2RegistrationId ? "player2RegistrationId" : null;
+  if (!slot) throw new DomainError("Esta dupla já tem dois atletas.");
+  const [reg] = await db()
+    .select({ status: registrations.status, categoryId: registrations.categoryId, name: users.name })
+    .from(registrations)
+    .innerJoin(users, eq(users.id, registrations.userId))
+    .where(eq(registrations.id, registrationId))
+    .limit(1);
+  if (!reg || reg.categoryId !== pair.categoryId) throw new DomainError("Atleta não inscrito nesta categoria.");
+  if (reg.status !== "paid" && reg.status !== "pending") throw new DomainError("Inscrição cancelada ou reembolsada não pode entrar em dupla.");
+  const [taken] = await db()
+    .select({ id: pairs.id })
+    .from(pairs)
+    .where(or(eq(pairs.player1RegistrationId, registrationId), eq(pairs.player2RegistrationId, registrationId)))
+    .limit(1);
+  if (taken) throw new DomainError("Este atleta já está em outra dupla.");
+  await db().update(pairs).set({ [slot]: registrationId }).where(eq(pairs.id, pairId));
+  if (reg.status === "paid") {
+    await db().update(registrations).set({ confirmedAt: new Date() }).where(and(eq(registrations.id, registrationId), isNull(registrations.confirmedAt)));
+  }
+  return `${reg.name} entrou na dupla. Ajuste o nome da dupla se quiser.`;
 }
 
 function firstName(full: string): string {

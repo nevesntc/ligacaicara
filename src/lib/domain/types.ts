@@ -58,4 +58,6 @@ export function loserOf(match: MatchResult): string | null {
 export interface PlayerInfo {
   name: string;
   photoUrl: string | null;
+  /** Situação da inscrição do atleta (só no painel; ausente em dupla avulsa). */
+  paymentStatus?: "pending" | "paid" | "cancelled" | "refunded";
 }

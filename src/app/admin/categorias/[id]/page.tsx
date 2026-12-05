@@ -12,7 +12,7 @@ import { PillTabs } from "@/components/ui/pill-tabs";
 import { CategoryStatusBadge } from "@/components/ui/status-badge";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { loadCategoryBoard } from "@/lib/services/board";
-import { listUnpairedPaidRegistrations } from "@/lib/services/competition";
+import { listUnpairedRegistrations } from "@/lib/services/competition";
 import { firstParam, withParams } from "@/lib/url";
 import { uuidSchema } from "@/lib/validation";
 import { deleteCategoryAction } from "../../actions";
@@ -58,7 +58,7 @@ export default async function AdminCategoryPage({ params, searchParams }: PagePr
 
       <PillTabs label="Etapas da categoria" items={TABS.map((t) => ({ href: withParams(path, {}, { aba: t.key }), label: t.label, active: t.key === tab }))} />
 
-      {tab === "duplas" && <PairsAdminTab board={board} unpaired={await listUnpairedPaidRegistrations(id)} />}
+      {tab === "duplas" && <PairsAdminTab board={board} unpaired={await listUnpairedRegistrations(id)} />}
       {tab === "grupos" && <GroupsAdminTab board={board} />}
       {tab === "jogos" && <GamesAdminTab board={board} path={path} filters={filters} />}
       {tab === "chave" && <BracketTab board={board} />}

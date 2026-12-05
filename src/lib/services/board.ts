@@ -61,14 +61,22 @@ export async function loadCategoryBoard(categoryId: string): Promise<CategoryBoa
     pairIds.length ? db().select().from(standingAdjustments).where(inArray(standingAdjustments.pairId, pairIds)) : [],
     regIds.length
       ? db()
-          .select({ registrationId: registrations.id, userId: users.id, name: users.name, photoUpdatedAt: users.photoUpdatedAt })
+          .select({
+            registrationId: registrations.id,
+            status: registrations.status,
+            userId: users.id,
+            name: users.name,
+            photoUpdatedAt: users.photoUpdatedAt,
+          })
           .from(registrations)
           .innerJoin(users, eq(users.id, registrations.userId))
           .where(inArray(registrations.id, regIds))
       : [],
   ]);
 
-  const athleteByReg = new Map(athleteRows.map((a) => [a.registrationId, { name: a.name, photoUrl: photoUrl(a.userId, a.photoUpdatedAt) }]));
+  const athleteByReg = new Map<string, PlayerInfo>(
+    athleteRows.map((a) => [a.registrationId, { name: a.name, photoUrl: photoUrl(a.userId, a.photoUpdatedAt), paymentStatus: a.status }]),
+  );
   const players = new Map<string, PlayerInfo[]>();
   for (const pair of pairRows) {
     const linked = [pair.player1RegistrationId, pair.player2RegistrationId]

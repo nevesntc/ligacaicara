@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { planBracket, seedFirstRound, seedOrder } from "../bracket";
+import { mpDetailLabel, mpStatusLabel, registrationStatusFor } from "../payment-status";
 import { computePlacements } from "../placements";
 import { roundRobin } from "../round-robin";
 import { computeGroupStandings } from "../standings";
@@ -125,5 +126,36 @@ describe("image", () => {
   it("gera iniciais", () => {
     expect(initials("Ana Paula Souza")).toBe("AS");
     expect(initials("Léo")).toBe("L");
+  });
+});
+
+describe("pagamento do Mercado Pago", () => {
+  const facts = (mpStatus: string, paidCents = 12000) => ({ mpStatus, paidCents, expectedCents: 12000 });
+
+  it("aprovado com o valor certo confirma o pagamento", () => {
+    expect(registrationStatusFor(facts("approved"), "pending")).toBe("paid");
+  });
+  it("aprovado com valor menor continua aguardando", () => {
+    expect(registrationStatusFor(facts("approved", 100), "pending")).toBe("pending");
+  });
+  it("reembolso e estorno marcam como devolvido", () => {
+    expect(registrationStatusFor(facts("refunded"), "paid")).toBe("refunded");
+    expect(registrationStatusFor(facts("charged_back"), "paid")).toBe("refunded");
+  });
+  it("em disputa continua pago (o dinheiro ainda está retido)", () => {
+    expect(registrationStatusFor(facts("in_mediation"), "paid")).toBe("paid");
+  });
+  it("pendente, em análise e recusado deixam aguardando", () => {
+    for (const s of ["pending", "in_process", "rejected", "cancelled", "authorized"]) {
+      expect(registrationStatusFor(facts(s), "pending")).toBe("pending");
+    }
+  });
+  it("status desconhecido não muda nada", () => {
+    expect(registrationStatusFor(facts("novo_status"), "paid")).toBe("paid");
+  });
+  it("traduz status e detalhe", () => {
+    expect(mpStatusLabel("charged_back")).toBe("Estornado (chargeback)");
+    expect(mpDetailLabel("cc_rejected_insufficient_amount")).toContain("insuficiente");
+    expect(mpDetailLabel("algo_novo")).toBe("algo novo");
   });
 });
