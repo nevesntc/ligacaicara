@@ -13,7 +13,9 @@
     "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.mts",
     "db:seed": "tsx --env-file-if-exists=.env.local scripts/seed.mts",
     "admin:create": "tsx --env-file-if-exists=.env.local scripts/create-admin.mts",
-    "db:seed-demo": "tsx --env-file-if-exists=.env.local scripts/seed-demo.mts"
+    "db:seed-demo": "tsx --env-file-if-exists=.env.local scripts/seed-demo.mts",
+    "test:e2e": "playwright test",
+    "ci:prepare-db": "npm run db:migrate && npm run db:seed && npm run admin:create && npm run db:seed-demo"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
@@ -25,6 +27,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
@@ -37,5 +40,8 @@
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20.9"
   }
 }
