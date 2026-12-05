@@ -1,5 +1,5 @@
-import { defineConfig } from "vitest/config";
 import path from "node:path";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   resolve: {
@@ -10,6 +10,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    include: ["src/**/*.test.ts"],
     // Testes de integração (*.int.test.ts) usam um Postgres real indicado em
     // TEST_DATABASE_URL e são pulados quando ela não existe. Nunca aponte
     // TEST_DATABASE_URL para o banco de produção.

@@ -16,7 +16,9 @@
     "db:migrate:prod": "tsx --env-file=.env.neon.local scripts/migrate.mts",
     "db:seed:prod": "tsx --env-file=.env.neon.local scripts/seed.mts",
     "admin:create:prod": "tsx --env-file=.env.neon.local scripts/create-admin.mts",
-    "db:seed-demo":"tsx --env-file-if-exists=.env.local scripts/seed-demo.mts"
+    "db:seed-demo": "tsx --env-file-if-exists=.env.local scripts/seed-demo.mts",
+    "test:e2e": "playwright test",
+    "ci:prepare-db": "npm run db:migrate && npm run db:seed && npm run admin:create && npm run db:seed-demo"
   },
   "dependencies": {
     "@neon/config": "^1.14.17",
@@ -30,6 +32,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.63.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
@@ -42,5 +45,8 @@
     "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=20.9"
   }
 }

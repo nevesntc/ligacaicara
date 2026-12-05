@@ -27,8 +27,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Checagens + e2e. O deploy só roda se os dois jobs passarem.
   ci:
     uses: ./.github/workflows/ci.yml
+    secrets: inherit
 
   deploy:
     name: Deploy (${{ github.event_name == 'push' && 'produção' || 'preview' }})

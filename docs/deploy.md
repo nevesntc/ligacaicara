@@ -87,5 +87,10 @@ Em **github.com/nevesntc/ligacaicara › Settings › Environments**:
 - Testes de integração (`*.int.test.ts`) usam um Postgres real em `TEST_DATABASE_URL`
   e são pulados se ela não existir. No CI é um Postgres descartável; localmente pode
   ser o Docker. **Nunca** aponte `TEST_DATABASE_URL` para produção.
-- Para testes que falem com o Mercado Pago de verdade (sandbox), use só credenciais de
-  **teste** (`TEST-...`), guardadas como secret no environment `preview` do GitHub.
+- Testes ponta a ponta (Playwright, em `e2e/`): `npm run ci:prepare-db` num banco
+  vazio, `npm run build` e `npm run test:e2e`. No CI rodam num job próprio, com
+  Postgres descartável; o deploy só acontece se eles passarem. Se falharem, o
+  relatório fica em *Actions › execução › Artifacts › playwright-report*.
+- Teste real com o Mercado Pago (sandbox): opcional. Cadastre o secret de repositório
+  `MERCADOPAGO_TEST_ACCESS_TOKEN` (Settings › Secrets and variables › Actions) com a
+  credencial de **teste** (`TEST-...`). Sem ele, esse teste é pulado.
