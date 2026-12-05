@@ -32,13 +32,14 @@ test("admin cria, renomeia, arquiva e exclui um evento", async ({ page }) => {
   await newCategory.locator("input[name=day]").fill("2028-03-10");
   await newCategory.locator("input[name=price]").fill("50,00");
   await newCategory.getByRole("button", { name: "Criar categoria" }).click();
-  await expectSaved(page);
+  await expect(newCategory.locator("p[role=status]")).toHaveText("Salvo!");
 
   // Renomear o evento muda o endereço público.
   const eventForm = page.locator("form", { has: page.getByRole("button", { name: "Salvar evento" }) });
   await eventForm.locator("input[name=name]").fill("Etapa Verão 2028");
   await eventForm.getByRole("button", { name: "Salvar evento" }).click();
-  await expectSaved(page);
+  // Mensagem do próprio formulário do evento (a da categoria ainda está na tela).
+  await expect(eventForm.locator("p[role=status]")).toHaveText("Salvo!");
 
   // Site público: o evento principal continua em destaque e o novo aparece em "Outros eventos".
   await page.goto("/");
