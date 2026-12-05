@@ -1,4 +1,4 @@
-import { env } from "@/lib/env";
+import { paymentEnv } from "@/lib/env";
 import { isValidMercadoPagoSignature } from "@/lib/payments/webhook-signature";
 import { syncPaymentFromMercadoPago } from "@/lib/services/registrations";
 
@@ -19,7 +19,7 @@ export async function POST(request: Request): Promise<Response> {
     xSignature: request.headers.get("x-signature"),
     xRequestId: request.headers.get("x-request-id"),
     dataId,
-    secret: env().MERCADOPAGO_WEBHOOK_SECRET,
+    secret: paymentEnv().MERCADOPAGO_WEBHOOK_SECRET,
   });
   if (!valid) {
     console.warn("[webhook-mp] assinatura inválida", { requestId: request.headers.get("x-request-id") });

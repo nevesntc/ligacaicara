@@ -1,5 +1,5 @@
 import "server-only";
-import { env } from "@/lib/env";
+import { paymentEnv } from "@/lib/env";
 
 /**
  * Cliente mínimo da API REST do Mercado Pago (Checkout Pro via Preferências).
@@ -33,7 +33,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API}${path}`, {
     ...init,
     headers: {
-      Authorization: `Bearer ${env().MERCADOPAGO_ACCESS_TOKEN}`,
+      Authorization: `Bearer ${paymentEnv().MERCADOPAGO_ACCESS_TOKEN}`,
       "Content-Type": "application/json",
       ...init.headers,
     },
@@ -47,7 +47,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export async function createPreference(input: PreferenceInput): Promise<Preference> {
-  const base = env().APP_URL;
+  const base = paymentEnv().APP_URL;
   const isHttps = base.startsWith("https://");
   const [firstName, ...rest] = input.payerName.trim().split(/\s+/);
 
