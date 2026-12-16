@@ -8,16 +8,18 @@ import { requireAdmin } from "@/lib/auth/guards";
 import { BRACKET_SIZES, type BracketSize } from "@/lib/domain/bracket";
 import * as catalog from "@/lib/services/admin-catalog";
 import * as competition from "@/lib/services/competition";
+import * as simulation from "@/lib/services/simulation";
 import { DomainError } from "@/lib/services/errors";
-import { removeAthleteByAdmin } from "@/lib/services/accounts";
+import { createAthleteByAdmin, removeAthleteByAdmin } from "@/lib/services/accounts";
 import { getCategoryById, getTournamentById } from "@/lib/services/catalog";
 import {
   deleteRegistrationByAdmin,
+  enrollAthleteByAdmin,
   setRegistrationConfirmed,
   setRegistrationStatusByAdmin,
   syncPaymentFromMercadoPago,
 } from "@/lib/services/registrations";
-import { firstError, intWithDefault, optionalInt, uuidSchema } from "@/lib/validation";
+import { adminCreateAthleteSchema, firstError, intWithDefault, optionalInt, uuidSchema } from "@/lib/validation";
 
 /**
  * Toda ação do painel passa por aqui: exige admin, valida a entrada com zod,
@@ -158,6 +160,16 @@ export const resyncPaymentAction = adminAction(z.object({ paymentId: z.string().
 
 /* ─── Atletas ──────────────────────────────────────────────────── */
 
+export const createAthleteAction = adminAction(adminCreateAthleteSchema, async ({ name, email, phone, password }) => {
+  const user = await createAthleteByAdmin({ name, email, phone, password });
+  return `Conta de ${user.name} criada. A pessoa já pode entrar com ${user.email} e a senha definida.`;
+});
+
+export const enrollAthleteAction = adminAction(
+  z.object({ categoryId: uuidSchema, userId: uuidSchema, paid: checkbox }),
+  async ({ categoryId, userId, paid }) => enrollAthleteByAdmin(userId, categoryId, paid),
+);
+
 export const removeAthleteAction = adminAction(z.object({ userId: uuidSchema }), async ({ userId }) => removeAthleteByAdmin(userId));
 
 /* ─── Duplas ───────────────────────────────────────────────────── */
@@ -214,6 +226,11 @@ export const distributePairsAction = adminAction(z.object({ categoryId: uuidSche
   return "Duplas distribuídas nos grupos.";
 });
 
+export const drawGroupStageAction = adminAction(
+  z.object({ categoryId: uuidSchema, groupCount: z.coerce.number().int("Quantidade de grupos inválida.").min(1, "Pelo menos 1 grupo.").max(16) }),
+  async ({ categoryId, groupCount }) => competition.drawGroupStage(categoryId, groupCount),
+);
+
 export const generateGroupMatchesAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) => {
   await competition.generateGroupMatches(categoryId);
   return "Jogos da fase de grupos gerados.";
@@ -249,6 +266,39 @@ export const generateBracketAction = adminAction(
 export const fillBracketAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) => {
   await competition.fillBracketFromGroups(categoryId);
   return "Classificados colocados no mata-mata.";
+});
+
+export const generateKnockoutFromGroupsAction = adminAction(
+  z.object({ categoryId: uuidSchema, perGroup: z.coerce.number().int().min(1).max(8), thirdPlace: checkbox }),
+  async ({ categoryId, perGroup, thirdPlace }) => competition.generateKnockoutFromGroups(categoryId, perGroup, thirdPlace),
+);
+
+export const drawKnockoutOnlyAction = adminAction(z.object({ categoryId: uuidSchema, thirdPlace: checkbox }), async ({ categoryId, thirdPlace }) =>
+  competition.drawKnockoutOnly(categoryId, thirdPlace),
+);
+
+/* ─── Simulação (interna do admin, nunca aparece no site) ──────── */
+
+export const openSimulationAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) => {
+  const simId = await simulation.ensureSimulation(categoryId);
+  redirect(`/admin/categorias/${simId}`);
+});
+
+export const createSimulationPairAction = adminAction(
+  z.object({ categoryId: uuidSchema, player1UserId: uuidSchema, player2UserId: uuidSchema, name: nullableText(80) }),
+  async ({ categoryId, player1UserId, player2UserId, name }) => {
+    await simulation.createSimulationPair(categoryId, player1UserId, player2UserId, name);
+    return "Dupla criada na simulação.";
+  },
+);
+
+export const copyRealPairsAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) =>
+  simulation.copyRealPairsToSimulation(categoryId),
+);
+
+export const resetSimulationAction = adminAction(z.object({ categoryId: uuidSchema }), async ({ categoryId }) => {
+  await simulation.resetSimulation(categoryId);
+  return "Simulação zerada.";
 });
 
 export const updateMatchAction = adminAction(

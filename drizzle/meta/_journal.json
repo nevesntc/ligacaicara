@@ -29,6 +29,13 @@
       "when": 1796503285134,
       "tag": "0003_pagamentos",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797384434588,
+      "tag": "0004_simulacao",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,8 @@
 import { ActionForm } from "@/components/ui/action-form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import type { CategoryBoard } from "@/lib/services/board";
-import { createGroupAction, deleteGroupAction, distributePairsAction, generateGroupMatchesAction, saveAdjustmentAction } from "@/app/admin/actions";
+import { createGroupAction, deleteGroupAction, distributePairsAction, drawGroupStageAction, generateGroupMatchesAction, saveAdjustmentAction } from "@/app/admin/actions";
+import { MAX_GROUPS, suggestGroupCount } from "@/lib/domain/draw";
 
 /** Etapa 2: grupos, sorteio de duplas, geração dos jogos e ajustes manuais da tabela. */
 export function GroupsAdminTab({ board }: { board: CategoryBoard }) {
@@ -9,9 +10,40 @@ export function GroupsAdminTab({ board }: { board: CategoryBoard }) {
   const adjustments = new Map(board.adjustments.map((a) => [a.pairId, a]));
   const withoutGroup = board.pairs.filter((p) => !p.groupId).length;
   const hasGroupMatches = board.matches.some((m) => m.phase === "group");
+  const pairCount = board.pairs.length;
+  const suggested = suggestGroupCount(pairCount);
+  const maxGroups = Math.max(1, Math.min(MAX_GROUPS, Math.floor(pairCount / 2)));
 
   return (
     <div className="space-y-6">
+      <ActionForm action={drawGroupStageAction} className="card space-y-3 border-ball/40 p-4">
+        <input type="hidden" name="categoryId" value={categoryId} />
+        <div>
+          <p className="font-bold text-white">Sortear fase de grupos</p>
+          <p className="text-sm text-sky/70">
+            Sorteia as {pairCount} duplas nos grupos (A, B, C...), numera as seeds e já gera os jogos todos contra todos. Grupos com tamanhos
+            diferentes ficam com no máximo 1 dupla de diferença.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="space-y-1">
+            <span className="block text-xs font-semibold uppercase tracking-wide text-sky/70">Quantidade de grupos</span>
+            <input className="input w-28" type="number" name="groupCount" min={1} max={maxGroups} defaultValue={suggested || 1} required />
+          </label>
+          <SubmitButton
+            className="btn btn-primary"
+            disabled={pairCount < 2}
+            confirm={board.groups.length || board.matches.length ? "Isso apaga os grupos, os jogos e o mata-mata atuais (e placares) e sorteia de novo. Continuar?" : undefined}
+          >
+            {board.groups.length ? "Sortear de novo" : "Sortear grupos"}
+          </SubmitButton>
+        </div>
+        <p className="text-xs text-sky/60">
+          {pairCount < 2 ? "Monte pelo menos 2 duplas antes." : `Sugestão para ${pairCount} duplas: ${suggested} grupo(s), de 3 a 4 duplas cada.`}
+        </p>
+      </ActionForm>
+
+      <p className="text-xs font-semibold uppercase tracking-wide text-sky/50">Ou monte à mão</p>
       <div className="grid gap-3 md:grid-cols-3">
         <ActionForm action={createGroupAction} className="card space-y-2 p-4">
           <input type="hidden" name="categoryId" value={categoryId} />
@@ -24,7 +56,7 @@ export function GroupsAdminTab({ board }: { board: CategoryBoard }) {
         <ActionForm action={distributePairsAction} className="card space-y-2 p-4">
           <input type="hidden" name="categoryId" value={categoryId} />
           <p className="font-bold text-white">Distribuir duplas</p>
-          <p className="text-xs text-sky/60">{withoutGroup} dupla(s) sem grupo. Distribui em sequência e renumera as seeds (A1, A2...).</p>
+          <p className="text-xs text-sky/60">{withoutGroup} dupla(s) sem grupo. Sorteia cada uma no grupo com menos duplas e renumera as seeds (A1, A2...).</p>
           <SubmitButton className="btn btn-ghost w-full">Distribuir</SubmitButton>
         </ActionForm>
         <ActionForm action={generateGroupMatchesAction} className="card space-y-2 p-4">

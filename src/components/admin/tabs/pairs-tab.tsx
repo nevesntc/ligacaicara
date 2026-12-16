@@ -3,7 +3,7 @@ import { ActionForm } from "@/components/ui/action-form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import type { CategoryBoard } from "@/lib/services/board";
 import { suggestPairs, type UnpairedRegistration } from "@/lib/services/competition";
-import { assignPairPlayerAction, createPairAction, deletePairAction, updatePairAction } from "@/app/admin/actions";
+import { assignPairPlayerAction, createPairAction, deletePairAction, enrollAthleteAction, setRegistrationStatusAction, updatePairAction } from "@/app/admin/actions";
 import type { PlayerInfo } from "@/lib/domain/types";
 import { Field, Select } from "../fields";
 
@@ -15,13 +15,26 @@ function PaymentChip({ status }: { status: PlayerInfo["paymentStatus"] }) {
   return <span className="rounded bg-red-400/10 px-1.5 py-0.5 text-[10px] font-bold uppercase text-red-300">{status === "refunded" ? "reembolsado" : "cancelado"}</span>;
 }
 
-/** Etapa 1: montar as duplas. Atletas ainda não pagos podem entrar, marcados como "não pago". */
-export function PairsAdminTab({ board, unpaired }: { board: CategoryBoard; unpaired: UnpairedRegistration[] }) {
-  const suggestions = suggestPairs(unpaired);
-  const athleteOptions = unpaired.map((u) => ({
+/**
+ * Etapa 1: montar as duplas. No torneio oficial só entra quem tem inscrição paga
+ * (pelo site ou baixa manual de quem pagou por fora).
+ */
+export function PairsAdminTab({
+  board,
+  unpaired,
+  athletes,
+}: {
+  board: CategoryBoard;
+  unpaired: UnpairedRegistration[];
+  athletes: { id: string; name: string; email: string }[];
+}) {
+  const paidUnpaired = unpaired.filter((u) => u.status === "paid");
+  const suggestions = suggestPairs(paidUnpaired);
+  const athleteOptions = paidUnpaired.map((u) => ({
     value: u.id,
-    label: `${u.name}${u.status === "paid" ? "" : " · NÃO PAGO"}${u.partnerName ? ` (quer jogar com ${u.partnerName})` : ""}`,
+    label: `${u.name}${u.partnerName ? ` (quer jogar com ${u.partnerName})` : ""}`,
   }));
+  const enrollOptions = athletes.map((a) => ({ value: a.id, label: `${a.name} · ${a.email}` }));
   const groupOptions = board.groups.map((g) => ({ value: g.id, label: `Grupo ${g.name}` }));
 
   return (
@@ -41,7 +54,6 @@ export function PairsAdminTab({ board, unpaired }: { board: CategoryBoard; unpai
                   <span className="block truncate">
                     {a.name} + {b.name}
                   </span>
-                  {(a.status !== "paid" || b.status !== "paid") && <PaymentChip status="pending" />}
                 </span>
                 <SubmitButton className="btn btn-primary px-3 py-1.5 text-xs">Formar dupla</SubmitButton>
               </ActionForm>
@@ -51,8 +63,8 @@ export function PairsAdminTab({ board, unpaired }: { board: CategoryBoard; unpai
         <div className="card space-y-3 p-4">
           <h2 className="font-bold text-white">Nova dupla</h2>
           <p className="text-sm text-sky/70">
-            Escolha dois atletas inscritos. Quem ainda não pagou pode entrar e aparece como <b className="text-amber-300">não pago</b>. O nome é
-            preenchido automaticamente se ficar em branco.
+            Escolha dois atletas com inscrição <b className="text-emerald-300">paga</b>. Quem pagou por fora: inscreva abaixo marcando “pago
+            por fora” (ou marque como pago na lista). O nome é preenchido automaticamente se ficar em branco.
           </p>
           <ActionForm action={createPairAction} className="space-y-3">
             <input type="hidden" name="categoryId" value={board.category.id} />
@@ -75,6 +87,19 @@ export function PairsAdminTab({ board, unpaired }: { board: CategoryBoard; unpai
           </ActionForm>
         </div>
 
+        <ActionForm action={enrollAthleteAction} className="card space-y-3 p-4">
+          <input type="hidden" name="categoryId" value={board.category.id} />
+          <h2 className="font-bold text-white">Inscrever atleta cadastrado</h2>
+          <p className="text-sm text-sky/70">
+            Coloca um atleta do site nesta categoria. Ainda não tem conta? Cadastre em <a href="/admin/atletas" className="underline">Atletas</a>.
+          </p>
+          <Select name="userId" options={enrollOptions} placeholder="— escolher atleta —" />
+          <label className="flex items-center gap-2 text-sm text-sky">
+            <input type="checkbox" name="paid" defaultChecked className="h-4 w-4 accent-ball" /> Pago por fora (baixa manual)
+          </label>
+          <SubmitButton className="btn btn-ghost w-full">Inscrever</SubmitButton>
+        </ActionForm>
+
         <div className="card space-y-2 p-4">
           <h2 className="font-bold text-white">Inscritos sem dupla ({unpaired.length})</h2>
           {unpaired.length === 0 && <p className="text-sm text-sky/60">Todos os inscritos já estão em duplas.</p>}
@@ -92,6 +117,15 @@ export function PairsAdminTab({ board, unpaired }: { board: CategoryBoard; unpai
                     </span>
                   )}
                 </span>
+                {u.status !== "paid" && (
+                  <ActionForm action={setRegistrationStatusAction} className="ml-auto">
+                    <input type="hidden" name="registrationId" value={u.id} />
+                    <input type="hidden" name="status" value="paid" />
+                    <SubmitButton className="btn btn-ghost px-2 py-1 text-[11px]" confirm={`Marcar ${u.name} como pago por fora?`}>
+                      Marcar pago
+                    </SubmitButton>
+                  </ActionForm>
+                )}
               </li>
             ))}
           </ul>

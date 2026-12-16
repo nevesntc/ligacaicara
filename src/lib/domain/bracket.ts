@@ -94,3 +94,30 @@ export function seedFirstRound<T>(qualified: QualifiedEntry<T>[], size: BracketS
   }
   return games;
 }
+
+/**
+ * Igual a `seedFirstRound`, mas evita que duas duplas do mesmo grupo se
+ * enfrentem logo na 1ª rodada (acontece com 3, 5, 6... grupos): troca o lado
+ * mais fraco com o de outro jogo sempre que a troca resolve sem criar outro choque.
+ */
+export function seedGroupQualifiers<T>(qualified: QualifiedEntry<T>[], size: BracketSize): [T | null, T | null][] {
+  const entries = seedFirstRound(
+    qualified.map((q) => ({ ...q, item: q })),
+    size,
+  );
+  const sameGroup = ([a, b]: [QualifiedEntry<T> | null, QualifiedEntry<T> | null]) => !!a && !!b && a.groupIndex === b.groupIndex;
+  for (let i = 0; i < entries.length; i++) {
+    if (!sameGroup(entries[i])) continue;
+    for (let j = 0; j < entries.length; j++) {
+      if (j === i || !entries[j][1]) continue;
+      const a: [QualifiedEntry<T> | null, QualifiedEntry<T> | null] = [entries[i][0], entries[j][1]];
+      const b: [QualifiedEntry<T> | null, QualifiedEntry<T> | null] = [entries[j][0], entries[i][1]];
+      if (!sameGroup(a) && !sameGroup(b)) {
+        entries[i] = a;
+        entries[j] = b;
+        break;
+      }
+    }
+  }
+  return entries.map(([a, b]) => [a?.item ?? null, b?.item ?? null]);
+}

@@ -30,6 +30,21 @@ export const signUpSchema = z
   })
   .refine((d) => d.password === d.confirmPassword, { message: "As senhas não conferem.", path: ["confirmPassword"] });
 
+/** Cadastro de atleta pelo admin: mesmos campos e regras do cadastro do site. */
+export const adminCreateAthleteSchema = z
+  .object({
+    name: trimmed.min(3, "Informe o nome completo.").max(80),
+    email: trimmed.toLowerCase().email("E-mail inválido.").max(160),
+    phone: trimmed
+      .max(20)
+      .optional()
+      .transform((v) => (v ? v : null))
+      .refine((v) => !v || /^[\d\s()+-]{10,20}$/.test(v), "Telefone inválido."),
+    password: passwordSchema,
+    confirmPassword: z.string(),
+  })
+  .refine((d) => d.password === d.confirmPassword, { message: "As senhas não conferem.", path: ["confirmPassword"] });
+
 export const signInSchema = z.object({
   email: trimmed.toLowerCase().email("E-mail inválido."),
   password: z.string().min(1, "Informe a senha.").max(128),

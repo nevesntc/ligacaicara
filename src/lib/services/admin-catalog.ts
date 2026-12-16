@@ -1,5 +1,5 @@
 import "server-only";
-import { and, count, eq, inArray, ne } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { categories, registrations, tournaments, type CategoryStatus } from "@/lib/db/schema";
 import { DomainError } from "./errors";
@@ -89,7 +89,7 @@ async function categorySlugFor(name: string, tournamentId: string, excludeId?: s
   const siblings = await db()
     .select({ id: categories.id, name: categories.name })
     .from(categories)
-    .where(and(eq(categories.tournamentId, tournamentId), excludeId ? ne(categories.id, excludeId) : undefined));
+    .where(and(eq(categories.tournamentId, tournamentId), isNull(categories.simulationOfId), excludeId ? ne(categories.id, excludeId) : undefined));
   if (siblings.some((c) => slugify(c.name) === base)) throw new DomainError("Já existe uma categoria com esse nome neste evento.");
 
   const [event] = await db().select({ slug: tournaments.slug }).from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1);
@@ -107,11 +107,20 @@ export async function createCategory(input: CategoryInput): Promise<void> {
 }
 
 export async function updateCategory(id: string, input: Omit<CategoryInput, "tournamentId">): Promise<void> {
-  const [current] = await db().select({ tournamentId: categories.tournamentId, name: categories.name, slug: categories.slug }).from(categories).where(eq(categories.id, id)).limit(1);
-  if (!current) throw new DomainError("Categoria não encontrada.");
+  const [current] = await db()
+    .select({ tournamentId: categories.tournamentId, name: categories.name, slug: categories.slug, simulationOfId: categories.simulationOfId })
+    .from(categories)
+    .where(eq(categories.id, id))
+    .limit(1);
+  if (!current || current.simulationOfId) throw new DomainError("Categoria não encontrada.");
   // Mantém o endereço se o nome não mudou (não quebra links já divulgados).
   const slug = current.name === input.name ? current.slug : await categorySlugFor(input.name, current.tournamentId, id);
   await db().update(categories).set({ ...input, slug }).where(eq(categories.id, id));
+  // A simulação acompanha nome, dia, horário e pontos da categoria real (o resto é dela).
+  await db()
+    .update(categories)
+    .set({ name: input.name, day: input.day, startTime: input.startTime, pointsToWin: input.pointsToWin })
+    .where(eq(categories.simulationOfId, id));
 }
 
 export async function deleteCategory(id: string): Promise<void> {

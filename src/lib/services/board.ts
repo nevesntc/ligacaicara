@@ -57,7 +57,9 @@ export async function loadCategoryBoard(categoryId: string): Promise<CategoryBoa
   ]);
   const pairIds = pairRows.map((p) => p.id);
   const regIds = pairRows.flatMap((p) => [p.player1RegistrationId, p.player2RegistrationId]).filter((id): id is string => !!id);
-  const [adjustmentRows, athleteRows] = await Promise.all([
+  // Duplas da simulação apontam direto para o cadastro do atleta (sem inscrição).
+  const userIds = pairRows.flatMap((p) => [p.player1UserId, p.player2UserId]).filter((id): id is string => !!id);
+  const [adjustmentRows, athleteRows, userRows] = await Promise.all([
     pairIds.length ? db().select().from(standingAdjustments).where(inArray(standingAdjustments.pairId, pairIds)) : [],
     regIds.length
       ? db()
@@ -72,16 +74,21 @@ export async function loadCategoryBoard(categoryId: string): Promise<CategoryBoa
           .innerJoin(users, eq(users.id, registrations.userId))
           .where(inArray(registrations.id, regIds))
       : [],
+    userIds.length
+      ? db().select({ userId: users.id, name: users.name, photoUpdatedAt: users.photoUpdatedAt }).from(users).where(inArray(users.id, userIds))
+      : [],
   ]);
 
   const athleteByReg = new Map<string, PlayerInfo>(
     athleteRows.map((a) => [a.registrationId, { name: a.name, photoUrl: photoUrl(a.userId, a.photoUpdatedAt), paymentStatus: a.status }]),
   );
+  const athleteByUser = new Map<string, PlayerInfo>(userRows.map((u) => [u.userId, { name: u.name, photoUrl: photoUrl(u.userId, u.photoUpdatedAt) }]));
   const players = new Map<string, PlayerInfo[]>();
   for (const pair of pairRows) {
-    const linked = [pair.player1RegistrationId, pair.player2RegistrationId]
-      .map((id) => (id ? athleteByReg.get(id) : undefined))
-      .filter((p): p is PlayerInfo => !!p);
+    const linked = [
+      ...[pair.player1RegistrationId, pair.player2RegistrationId].map((id) => (id ? athleteByReg.get(id) : undefined)),
+      ...[pair.player1UserId, pair.player2UserId].map((id) => (id ? athleteByUser.get(id) : undefined)),
+    ].filter((p): p is PlayerInfo => !!p);
     // Dupla avulsa (sem cadastro): usa as partes do nome "Fulano e Ciclano".
     players.set(pair.id, linked.length ? linked : pair.name.split(/\s+e\s+/i).slice(0, 2).map((name) => ({ name, photoUrl: null })));
   }
@@ -143,6 +150,8 @@ export function buildBoard(
   for (const m of matchRows) {
     if (!isFinished(m)) continue;
     const loser = m.winnerPairId === m.pairAId ? m.pairBId : m.pairAId;
+    // BYE (sem adversário) não conta como vitória.
+    if (!loser) continue;
     const w = record.get(m.winnerPairId!);
     const l = loser ? record.get(loser) : undefined;
     if (w) w.wins++;
