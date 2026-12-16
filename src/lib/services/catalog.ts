@@ -1,9 +1,13 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNull } from "drizzle-orm";
 import { db } from "@/lib/db/client";
 import { categories, matches, pairs, registrations, tournaments, type Category, type Tournament } from "@/lib/db/schema";
 
-/** Leitura de eventos e categorias (site público, inscrição e painel). */
+/**
+ * Leitura de eventos e categorias (site público, inscrição e painel).
+ * As simulações do admin (categorias com simulationOfId) ficam de fora de tudo aqui.
+ */
+const realOnly = isNull(categories.simulationOfId);
 
 export async function listTournaments({ includeArchived = false } = {}): Promise<Tournament[]> {
   return db()
@@ -43,7 +47,7 @@ export async function listCategories(tournamentId?: string): Promise<Category[]>
   return db()
     .select()
     .from(categories)
-    .where(tournamentId ? eq(categories.tournamentId, tournamentId) : undefined)
+    .where(and(realOnly, tournamentId ? eq(categories.tournamentId, tournamentId) : undefined))
     .orderBy(asc(categories.day), asc(categories.sortOrder), asc(categories.startTime));
 }
 
@@ -58,13 +62,14 @@ export async function listActiveCategoriesWithEvent(): Promise<CategoryWithEvent
     .select({ category: categories, tournamentName: tournaments.name, tournamentSlug: tournaments.slug })
     .from(categories)
     .innerJoin(tournaments, eq(tournaments.id, categories.tournamentId))
-    .where(eq(tournaments.archived, false))
+    .where(and(eq(tournaments.archived, false), realOnly))
     .orderBy(asc(tournaments.startsOn), asc(categories.day), asc(categories.sortOrder), asc(categories.startTime));
   return rows.map((r) => ({ ...r.category, tournamentName: r.tournamentName, tournamentSlug: r.tournamentSlug }));
 }
 
+/** Categoria pública pelo endereço. Simulações nunca são encontradas aqui. */
 export async function getCategoryBySlug(slug: string): Promise<Category | null> {
-  const [row] = await db().select().from(categories).where(eq(categories.slug, slug)).limit(1);
+  const [row] = await db().select().from(categories).where(and(eq(categories.slug, slug), realOnly)).limit(1);
   return row ?? null;
 }
 

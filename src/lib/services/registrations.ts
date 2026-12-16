@@ -78,7 +78,7 @@ export async function createRegistration(userId: string, categoryId: string, par
     .innerJoin(tournaments, eq(tournaments.id, categories.tournamentId))
     .where(eq(categories.id, categoryId))
     .limit(1);
-  if (!row) throw new DomainError("Categoria não encontrada.");
+  if (!row || row.category.simulationOfId) throw new DomainError("Categoria não encontrada.");
   const { category } = row;
   if (row.archived || !category.registrationOpen || category.status !== "upcoming") throw new DomainError("As inscrições desta categoria estão encerradas.");
   if (category.priceCents <= 0) throw new DomainError("O valor da inscrição ainda não foi definido pela organização.");
@@ -317,6 +317,39 @@ export async function setRegistrationStatusByAdmin(registrationId: string, statu
   if (status !== "cancelled") return;
   const pairName = await unlinkFromPair(registrationId);
   return pairName ? `Inscrição cancelada e atleta retirado da dupla "${pairName}". Escolha o substituto na aba Duplas.` : "Inscrição cancelada.";
+}
+
+/**
+ * Admin coloca um atleta cadastrado na categoria (torneio pago). Com `paid`,
+ * a inscrição já entra como paga por fora (baixa manual); sem, fica pendente
+ * e o atleta pode pagar pelo site. Pago é da inscrição, não do perfil.
+ */
+export async function enrollAthleteByAdmin(userId: string, categoryId: string, paid: boolean): Promise<string> {
+  const [user] = await db()
+    .select({ name: users.name, role: users.role, passwordHash: users.passwordHash })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!user || user.passwordHash === "disabled") throw new DomainError("Atleta não encontrado.");
+  if (user.role === "admin") throw new DomainError("Contas de organizador não jogam os torneios.");
+  const [category] = await db().select().from(categories).where(eq(categories.id, categoryId)).limit(1);
+  if (!category || category.simulationOfId) throw new DomainError("Categoria não encontrada.");
+
+  const status: RegistrationStatus = paid ? "paid" : "pending";
+  const paidFields = paid ? { paidManually: true, paidAt: new Date() } : { paidManually: false, paidAt: null };
+  const [existing] = await db()
+    .select()
+    .from(registrations)
+    .where(and(eq(registrations.userId, userId), eq(registrations.categoryId, categoryId)))
+    .limit(1);
+  if (existing) {
+    if (existing.status === "paid") return `${user.name} já está inscrito(a) e pago(a) nesta categoria.`;
+    if (existing.status === status) return `${user.name} já está inscrito(a) nesta categoria, aguardando pagamento.`;
+    await db().update(registrations).set({ status, ...paidFields, confirmedAt: null }).where(eq(registrations.id, existing.id));
+  } else {
+    await db().insert(registrations).values({ userId, categoryId, status, amountCents: category.priceCents, ...paidFields });
+  }
+  return paid ? `${user.name} inscrito(a) como pago(a) por fora.` : `${user.name} inscrito(a), aguardando pagamento.`;
 }
 
 /**

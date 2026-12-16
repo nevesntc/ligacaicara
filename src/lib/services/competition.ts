@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, max, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, max, ne, or, sql } from "drizzle-orm";
 import { db, type DbExecutor } from "@/lib/db/client";
 import {
   groups,
@@ -11,9 +11,9 @@ import {
   type Match,
   type MatchStatus,
 } from "@/lib/db/schema";
-import { planBracket, seedFirstRound, type BracketSize } from "@/lib/domain/bracket";
+import { planBracket, seedGroupQualifiers, type BracketSize } from "@/lib/domain/bracket";
+import { drawGroups, drawKnockout, groupName, MAX_GROUPS, planGroupKnockout, scheduleGroupMatches, shuffle, type Rng } from "@/lib/domain/draw";
 import { photoUrl } from "@/lib/domain/image";
-import { roundRobin } from "@/lib/domain/round-robin";
 import { loadCategoryBoard } from "./board";
 import { DomainError } from "./errors";
 
@@ -90,7 +90,7 @@ export async function createPair(input: PairInput): Promise<void> {
       .where(inArray(registrations.id, regIds));
     if (regs.length !== regIds.length) throw new DomainError("Inscrição não encontrada.");
     if (regs.some((r) => r.categoryId !== input.categoryId)) throw new DomainError("Atleta inscrito em outra categoria.");
-    if (regs.some((r) => r.status !== "paid" && r.status !== "pending")) throw new DomainError("Inscrição cancelada ou reembolsada não pode formar dupla.");
+    if (regs.some((r) => r.status !== "paid")) throw new DomainError("Só atletas com inscrição paga entram nas duplas do torneio. Marque como pago se a pessoa pagou por fora.");
     const taken = await db()
       .select({ id: pairs.id })
       .from(pairs)
@@ -134,7 +134,7 @@ export async function assignPairPlayer(pairId: string, registrationId: string): 
     .where(eq(registrations.id, registrationId))
     .limit(1);
   if (!reg || reg.categoryId !== pair.categoryId) throw new DomainError("Atleta não inscrito nesta categoria.");
-  if (reg.status !== "paid" && reg.status !== "pending") throw new DomainError("Inscrição cancelada ou reembolsada não pode entrar em dupla.");
+  if (reg.status !== "paid") throw new DomainError("Só atletas com inscrição paga entram nas duplas do torneio. Marque como pago se a pessoa pagou por fora.");
   const [taken] = await db()
     .select({ id: pairs.id })
     .from(pairs)
@@ -142,9 +142,7 @@ export async function assignPairPlayer(pairId: string, registrationId: string): 
     .limit(1);
   if (taken) throw new DomainError("Este atleta já está em outra dupla.");
   await db().update(pairs).set({ [slot]: registrationId }).where(eq(pairs.id, pairId));
-  if (reg.status === "paid") {
-    await db().update(registrations).set({ confirmedAt: new Date() }).where(and(eq(registrations.id, registrationId), isNull(registrations.confirmedAt)));
-  }
+  await db().update(registrations).set({ confirmedAt: new Date() }).where(and(eq(registrations.id, registrationId), isNull(registrations.confirmedAt)));
   return `${reg.name} entrou na dupla. Ajuste o nome da dupla se quiser.`;
 }
 
@@ -173,6 +171,23 @@ export async function deletePair(pairId: string): Promise<void> {
   await db().delete(pairs).where(eq(pairs.id, pairId));
 }
 
+/**
+ * No torneio oficial só joga quem pagou (Mercado Pago ou baixa manual do admin).
+ * Antes de sortear, recusa duplas com atleta sem pagamento. Na simulação não há
+ * inscrição, então nada é exigido.
+ */
+async function assertOnlyPaidPairs(categoryId: string): Promise<void> {
+  const rows = await db()
+    .select({ pair: pairs.name, status: registrations.status })
+    .from(pairs)
+    .innerJoin(registrations, or(eq(registrations.id, pairs.player1RegistrationId), eq(registrations.id, pairs.player2RegistrationId)))
+    .where(eq(pairs.categoryId, categoryId));
+  const unpaid = [...new Set(rows.filter((r) => r.status !== "paid").map((r) => r.pair))];
+  if (unpaid.length) {
+    throw new DomainError(`Só duplas com os dois atletas pagos entram no sorteio. Sem pagamento: ${unpaid.join(", ")}. Marque como pago (se pagou por fora) ou tire a dupla.`);
+  }
+}
+
 /* ─── Grupos ───────────────────────────────────────────────────── */
 
 export async function createGroup(categoryId: string, name: string): Promise<void> {
@@ -188,21 +203,25 @@ export async function deleteGroup(groupId: string): Promise<void> {
 }
 
 /**
- * Sorteia duplas sem grupo entre os grupos existentes (em sequência A, B, A, B...)
- * e numera as seeds (A1, A2...). Duplas já em grupos são mantidas.
+ * Distribui as duplas sem grupo entre os grupos existentes, sempre no grupo
+ * com menos duplas (em sorteio), e renumera as seeds (A1, A2...).
+ * Duplas já em grupos são mantidas.
  */
-export async function distributePairsIntoGroups(categoryId: string): Promise<void> {
+export async function distributePairsIntoGroups(categoryId: string, rng: Rng = Math.random): Promise<void> {
   const board = await loadCategoryBoard(categoryId);
   if (!board) throw new DomainError("Categoria não encontrada.");
   if (board.groups.length === 0) throw new DomainError("Crie os grupos antes de distribuir as duplas.");
 
   await db().transaction(async (tx) => {
-    const free = board.pairs.filter((p) => !p.groupId);
+    const free = shuffle(
+      board.pairs.filter((p) => !p.groupId),
+      rng,
+    );
     const sizes = new Map(board.groups.map((g) => [g.id, board.pairs.filter((p) => p.groupId === g.id).length]));
     for (const pair of free) {
       const target = [...board.groups].sort((a, b) => sizes.get(a.id)! - sizes.get(b.id)! || a.sortOrder - b.sortOrder)[0];
       sizes.set(target.id, sizes.get(target.id)! + 1);
-      await tx.update(pairs).set({ groupId: target.id }).where(eq(pairs.id, pair.id));
+      await tx.update(pairs).set({ groupId: target.id, seed: null }).where(eq(pairs.id, pair.id));
     }
     await renumberSeeds(tx, categoryId);
   });
@@ -211,11 +230,51 @@ export async function distributePairsIntoGroups(categoryId: string): Promise<voi
 async function renumberSeeds(tx: DbExecutor, categoryId: string): Promise<void> {
   const gs = await tx.select().from(groups).where(eq(groups.categoryId, categoryId)).orderBy(asc(groups.sortOrder));
   for (const g of gs) {
-    const members = await tx.select().from(pairs).where(eq(pairs.groupId, g.id)).orderBy(asc(pairs.seed), asc(pairs.createdAt));
+    // Quem já tinha seed mantém a ordem; quem acabou de entrar vai para o fim.
+    const members = await tx.select().from(pairs).where(eq(pairs.groupId, g.id)).orderBy(sql`${pairs.seed} asc nulls last`, asc(pairs.createdAt));
     for (const [i, p] of members.entries()) {
       await tx.update(pairs).set({ seed: `${g.name}${i + 1}` }).where(eq(pairs.id, p.id));
     }
   }
+}
+
+/**
+ * Sorteio completo da fase de grupos: apaga grupos e jogos atuais (inclusive o
+ * mata-mata), cria os grupos A, B, C..., sorteia as duplas neles, numera as
+ * seeds e gera os jogos (todos contra todos).
+ */
+export async function drawGroupStage(categoryId: string, groupCount: number, rng: Rng = Math.random): Promise<string> {
+  await assertOnlyPaidPairs(categoryId);
+  const pairRows = await db().select().from(pairs).where(eq(pairs.categoryId, categoryId)).orderBy(asc(pairs.createdAt));
+  if (pairRows.length < 2) throw new DomainError("São necessárias pelo menos 2 duplas para o sorteio.");
+  if (!Number.isInteger(groupCount) || groupCount < 1 || groupCount > MAX_GROUPS) throw new DomainError("Quantidade de grupos inválida.");
+  if (groupCount > pairRows.length / 2) throw new DomainError(`Com ${pairRows.length} duplas dá para ter no máximo ${Math.floor(pairRows.length / 2)} grupo(s).`);
+
+  const drawn = drawGroups(pairRows, groupCount, rng);
+  const games = scheduleGroupMatches(drawn.map((members) => members.map((p) => p.id)));
+
+  await db().transaction(async (tx) => {
+    await tx.delete(matches).where(eq(matches.categoryId, categoryId));
+    await tx.update(pairs).set({ groupId: null, seed: null }).where(eq(pairs.categoryId, categoryId));
+    await tx.delete(groups).where(eq(groups.categoryId, categoryId));
+    const created = await tx
+      .insert(groups)
+      .values(drawn.map((_, i) => ({ categoryId, name: groupName(i), sortOrder: i })))
+      .returning({ id: groups.id, sortOrder: groups.sortOrder });
+    const groupIds = drawn.map((_, i) => created.find((g) => g.sortOrder === i)!.id);
+    for (const [gi, members] of drawn.entries()) {
+      for (const [pi, pair] of members.entries()) {
+        await tx.update(pairs).set({ groupId: groupIds[gi], seed: `${groupName(gi)}${pi + 1}` }).where(eq(pairs.id, pair.id));
+      }
+    }
+    if (games.length) {
+      await tx.insert(matches).values(
+        games.map((g) => ({ categoryId, number: g.number, phase: "group" as const, groupId: groupIds[g.groupIndex], round: g.round, pairAId: g.a, pairBId: g.b })),
+      );
+    }
+  });
+  const sizes = drawn.map((g, i) => `${groupName(i)} (${g.length})`).join(", ");
+  return `Sorteio feito: ${drawn.length} grupo(s) ${sizes} e ${games.length} jogos gerados.`;
 }
 
 /** Recria todos os jogos da fase de grupos (todos contra todos). */
@@ -224,38 +283,30 @@ export async function generateGroupMatches(categoryId: string): Promise<void> {
   if (!board) throw new DomainError("Categoria não encontrada.");
   if (board.groups.length === 0) throw new DomainError("Nenhum grupo criado.");
 
-  const schedule = board.groups.map((g) =>
-    roundRobin(board.pairs.filter((p) => p.groupId === g.id).sort((a, b) => (a.seed ?? "").localeCompare(b.seed ?? "", "pt-BR", { numeric: true }))),
+  const games = scheduleGroupMatches(
+    board.groups.map((g) =>
+      board.pairs
+        .filter((p) => p.groupId === g.id)
+        .sort((a, b) => (a.seed ?? "").localeCompare(b.seed ?? "", "pt-BR", { numeric: true }))
+        .map((p) => p.id),
+    ),
   );
-  const maxRounds = Math.max(0, ...schedule.map((s) => s.length));
-  const maxGames = Math.max(0, ...schedule.flatMap((s) => s.map((r) => r.games.length)));
-  if (maxRounds === 0) throw new DomainError("Cada grupo precisa de pelo menos 2 duplas.");
+  if (games.length === 0) throw new DomainError("Cada grupo precisa de pelo menos 2 duplas.");
 
   await db().transaction(async (tx) => {
     await tx.delete(matches).where(and(eq(matches.categoryId, categoryId), eq(matches.phase, "group")));
-
-    // Intercala os grupos por rodada (J1 grupo A, J2 grupo B...), como numa grade de quadra.
-    const rows: (typeof matches.$inferInsert)[] = [];
-    let number = 1;
-    for (let r = 0; r < maxRounds; r++) {
-      for (let gi = 0; gi < maxGames; gi++) {
-        board.groups.forEach((group, groupIndex) => {
-          const game = schedule[groupIndex][r]?.games[gi];
-          if (!game) return;
-          rows.push({
-            categoryId,
-            number: number++,
-            phase: "group",
-            groupId: group.id,
-            round: r + 1,
-            pairAId: game[0].id,
-            pairBId: game[1].id,
-          });
-        });
-      }
-    }
-    await shiftKnockoutNumbers(tx, categoryId, rows.length);
-    if (rows.length) await tx.insert(matches).values(rows);
+    await shiftKnockoutNumbers(tx, categoryId, games.length);
+    await tx.insert(matches).values(
+      games.map((g) => ({
+        categoryId,
+        number: g.number,
+        phase: "group" as const,
+        groupId: board.groups[g.groupIndex].id,
+        round: g.round,
+        pairAId: g.a,
+        pairBId: g.b,
+      })),
+    );
   });
 }
 
@@ -273,53 +324,157 @@ async function shiftKnockoutNumbers(tx: DbExecutor, categoryId: string, groupCou
 
 /* ─── Mata-mata ────────────────────────────────────────────────── */
 
-export async function generateBracket(categoryId: string, size: BracketSize, withThirdPlace: boolean): Promise<void> {
+const KO_ORDER = ["round_of_16", "quarterfinal", "semifinal", "third_place", "final"];
+const BYE = "BYE";
+
+/**
+ * Cria a estrutura do mata-mata (apaga a anterior). `firstRound` opcional dá o
+ * texto de origem de cada lado da 1ª rodada ("1º A", "BYE"...).
+ * Devolve os ids dos jogos da 1ª rodada na ordem da chave.
+ */
+async function createBracketStructure(
+  tx: DbExecutor,
+  categoryId: string,
+  size: BracketSize,
+  withThirdPlace: boolean,
+  firstRound?: [string | null, string | null][],
+): Promise<string[]> {
   const plan = planBracket(size, withThirdPlace);
-  const order = (phase: string) => ["round_of_16", "quarterfinal", "semifinal", "third_place", "final"].indexOf(phase);
-  const sorted = [...plan].sort((a, b) => order(a.phase) - order(b.phase) || a.slot - b.slot);
+  const sorted = [...plan].sort((a, b) => KO_ORDER.indexOf(a.phase) - KO_ORDER.indexOf(b.phase) || a.slot - b.slot);
+  const firstPhase = sorted[0].phase;
+
+  await tx.delete(matches).where(and(eq(matches.categoryId, categoryId), ne(matches.phase, "group")));
+  const [{ last }] = await tx.select({ last: max(matches.number) }).from(matches).where(eq(matches.categoryId, categoryId));
+  let number = (last ?? 0) + 1;
+  const numberByKey = new Map(sorted.map((p) => [p.key, number++]));
+
+  const inserted = await tx
+    .insert(matches)
+    .values(
+      sorted.map((p) => {
+        const feeders = plan.filter((f) => f.next?.key === p.key || f.loserNext?.key === p.key);
+        const sourceFor = (side: "a" | "b") => {
+          if (p.phase === firstPhase && firstRound) return firstRound[p.slot]?.[side === "a" ? 0 : 1] ?? null;
+          const f = feeders.find((x) => (x.next?.key === p.key ? x.next.side : x.loserNext?.side) === side);
+          if (!f) return null;
+          return `${f.loserNext?.key === p.key ? "Perdedor" : "Vencedor"} J${numberByKey.get(f.key)}`;
+        };
+        return {
+          categoryId,
+          number: numberByKey.get(p.key)!,
+          phase: p.phase,
+          slot: p.slot,
+          sourceA: sourceFor("a"),
+          sourceB: sourceFor("b"),
+        };
+      }),
+    )
+    .returning({ id: matches.id, number: matches.number });
+
+  const idByKey = new Map(sorted.map((p) => [p.key, inserted.find((i) => i.number === numberByKey.get(p.key))!.id]));
+  for (const p of plan) {
+    if (!p.next && !p.loserNext) continue;
+    await tx
+      .update(matches)
+      .set({
+        nextMatchId: p.next ? idByKey.get(p.next.key) : null,
+        nextMatchSide: p.next?.side ?? null,
+        loserNextMatchId: p.loserNext ? idByKey.get(p.loserNext.key) : null,
+        loserNextMatchSide: p.loserNext?.side ?? null,
+      })
+      .where(eq(matches.id, idByKey.get(p.key)!));
+  }
+  return sorted.filter((p) => p.phase === firstPhase).map((p) => idByKey.get(p.key)!);
+}
+
+/** Estrutura vazia do mata-mata no tamanho escolhido pelo admin. */
+export async function generateBracket(categoryId: string, size: BracketSize, withThirdPlace: boolean): Promise<void> {
+  await db().transaction(async (tx) => {
+    await createBracketStructure(tx, categoryId, size, withThirdPlace);
+  });
+}
+
+/**
+ * Coloca as duplas na 1ª rodada e resolve os BYEs: quem não tem adversário
+ * avança direto para o jogo seguinte (sem contar vitória).
+ */
+async function placeFirstRound(tx: DbExecutor, firstRoundIds: string[], games: [string | null, string | null][], labelOf: (id: string | null, fallback: string | null) => string | null) {
+  for (const [i, [a, b]] of games.entries()) {
+    const [current] = await tx.select().from(matches).where(eq(matches.id, firstRoundIds[i])).limit(1);
+    const bye = (a === null) !== (b === null);
+    const placed: Match = {
+      ...current,
+      pairAId: a,
+      pairBId: b,
+      sourceA: a ? labelOf(a, current.sourceA) : bye ? BYE : current.sourceA,
+      sourceB: b ? labelOf(b, current.sourceB) : bye ? BYE : current.sourceB,
+      scoreA: null,
+      scoreB: null,
+      winnerPairId: bye ? (a ?? b) : null,
+      status: bye ? "finished" : "scheduled",
+    };
+    await tx
+      .update(matches)
+      .set({
+        pairAId: placed.pairAId,
+        pairBId: placed.pairBId,
+        sourceA: placed.sourceA,
+        sourceB: placed.sourceB,
+        scoreA: null,
+        scoreB: null,
+        winnerPairId: placed.winnerPairId,
+        status: placed.status,
+      })
+      .where(eq(matches.id, current.id));
+    if (bye) await propagate(tx, { ...current, winnerPairId: null }, placed);
+  }
+}
+
+/** Zera duplas e placares de todo o mata-mata, mantendo a estrutura (para preencher de novo). */
+async function clearKnockout(tx: DbExecutor, categoryId: string): Promise<void> {
+  await tx
+    .update(matches)
+    .set({ pairAId: null, pairBId: null, scoreA: null, scoreB: null, winnerPairId: null, status: "scheduled" })
+    .where(and(eq(matches.categoryId, categoryId), ne(matches.phase, "group")));
+}
+
+const QUALIFIER_LABEL = /^(\d+)º (\S+)$/;
+
+/**
+ * Mata-mata a partir dos grupos: os `perGroup` melhores de cada grupo, cruzando
+ * 1º contra último e evitando confronto do mesmo grupo na 1ª rodada. Se a conta
+ * não fechar 2/4/8/16, os melhores 1ºs colocados ganham BYE.
+ * Cria a estrutura com as origens ("1º A") e, se a fase de grupos já acabou, já preenche.
+ */
+export async function generateKnockoutFromGroups(categoryId: string, perGroup: number, withThirdPlace: boolean): Promise<string> {
+  const board = await loadCategoryBoard(categoryId);
+  if (!board) throw new DomainError("Categoria não encontrada.");
+  if (board.groups.length === 0) throw new DomainError("Faça o sorteio dos grupos antes.");
+  let plan;
+  try {
+    plan = planGroupKnockout(
+      board.standings.map((s) => ({ name: s.group.name, size: s.rows.length })),
+      perGroup,
+    );
+  } catch (error) {
+    throw new DomainError((error as Error).message);
+  }
+  const firstRound = plan.games.map(([a, b]) => [a?.item ?? (b ? BYE : null), b?.item ?? (a ? BYE : null)] as [string | null, string | null]);
+  // Disputa de 3º só faz sentido se as duas semis forem jogos de verdade.
+  const third = withThirdPlace && !(plan.size === 4 && plan.qualifiers < 4);
 
   await db().transaction(async (tx) => {
-    await tx.delete(matches).where(and(eq(matches.categoryId, categoryId), ne(matches.phase, "group")));
-    const [{ last }] = await tx.select({ last: max(matches.number) }).from(matches).where(eq(matches.categoryId, categoryId));
-    let number = (last ?? 0) + 1;
-    const numberByKey = new Map(sorted.map((p) => [p.key, number++]));
-
-    const inserted = await tx
-      .insert(matches)
-      .values(
-        sorted.map((p) => {
-          const feeders = plan.filter((f) => f.next?.key === p.key || f.loserNext?.key === p.key);
-          const sourceFor = (side: "a" | "b") => {
-            const f = feeders.find((x) => (x.next?.key === p.key ? x.next.side : x.loserNext?.side) === side);
-            if (!f) return null;
-            return `${f.loserNext?.key === p.key ? "Perdedor" : "Vencedor"} J${numberByKey.get(f.key)}`;
-          };
-          return {
-            categoryId,
-            number: numberByKey.get(p.key)!,
-            phase: p.phase,
-            slot: p.slot,
-            sourceA: sourceFor("a"),
-            sourceB: sourceFor("b"),
-          };
-        }),
-      )
-      .returning({ id: matches.id, number: matches.number });
-
-    const idByKey = new Map(sorted.map((p) => [p.key, inserted.find((i) => i.number === numberByKey.get(p.key))!.id]));
-    for (const p of plan) {
-      if (!p.next && !p.loserNext) continue;
-      await tx
-        .update(matches)
-        .set({
-          nextMatchId: p.next ? idByKey.get(p.next.key) : null,
-          nextMatchSide: p.next?.side ?? null,
-          loserNextMatchId: p.loserNext ? idByKey.get(p.loserNext.key) : null,
-          loserNextMatchSide: p.loserNext?.side ?? null,
-        })
-        .where(eq(matches.id, idByKey.get(p.key)!));
-    }
+    await createBracketStructure(tx, categoryId, plan.size, third, firstRound);
   });
+
+  const groupMatches = board.matches.filter((m) => m.phase === "group");
+  const groupStageDone = groupMatches.length > 0 && groupMatches.every((m) => m.status === "finished");
+  if (groupStageDone) {
+    await fillBracketFromGroups(categoryId);
+    return `Mata-mata de ${plan.size} criado com ${plan.qualifiers} classificados e já preenchido pela tabela.`;
+  }
+  const byes = plan.size - plan.qualifiers;
+  return `Mata-mata de ${plan.size} criado com ${plan.qualifiers} classificados${byes ? ` (${byes} BYE)` : ""}. Preencha quando os grupos acabarem.`;
 }
 
 /** Coloca os classificados de cada grupo na 1ª rodada do mata-mata (A1xB4, B2xA3...). */
@@ -336,17 +491,53 @@ export async function fillBracketFromGroups(categoryId: string): Promise<void> {
   const qualified = board.standings.flatMap((g, groupIndex) =>
     g.rows.map((row) => ({ item: row.pair.id, position: row.position, groupIndex, label: `${row.position}º ${g.group.name}` })),
   );
-  const games = seedFirstRound(qualified, size);
-  const labelOf = (id: string | null) => qualified.find((q) => q.item === id)?.label ?? null;
+  const byLabel = new Map(qualified.map((q) => [q.label, q.item]));
+  const labelOf = (id: string | null, fallback: string | null) => qualified.find((q) => q.item === id)?.label ?? fallback;
+
+  // Estrutura criada pelos grupos ("1º A", "BYE"): respeita exatamente essas vagas.
+  const sources = firstRound.flatMap((m) => [m.sourceA, m.sourceB]);
+  const planned = sources.every((src) => src === BYE || src === null || QUALIFIER_LABEL.test(src)) && sources.some((src) => src && QUALIFIER_LABEL.test(src));
+  const games: [string | null, string | null][] = planned
+    ? firstRound.map((m) => [m.sourceA && m.sourceA !== BYE ? byLabel.get(m.sourceA) ?? null : null, m.sourceB && m.sourceB !== BYE ? byLabel.get(m.sourceB) ?? null : null])
+    : seedGroupQualifiers(qualified, size);
 
   await db().transaction(async (tx) => {
-    for (const [i, [a, b]] of games.entries()) {
-      await tx
-        .update(matches)
-        .set({ pairAId: a, pairBId: b, sourceA: labelOf(a), sourceB: labelOf(b), scoreA: null, scoreB: null, winnerPairId: null, status: "scheduled" })
-        .where(eq(matches.id, firstRound[i].id));
-    }
+    await clearKnockout(tx, categoryId);
+    await placeFirstRound(
+      tx,
+      firstRound.map((m) => m.id),
+      games,
+      labelOf,
+    );
   });
+}
+
+/**
+ * Chave direta sorteada (sem fase de grupos): todas as duplas da categoria
+ * entram em ordem aleatória; as vagas que sobram viram BYE.
+ */
+export async function drawKnockoutOnly(categoryId: string, withThirdPlace: boolean, rng: Rng = Math.random): Promise<string> {
+  await assertOnlyPaidPairs(categoryId);
+  const pairRows = await db().select({ id: pairs.id }).from(pairs).where(eq(pairs.categoryId, categoryId));
+  let draw;
+  try {
+    draw = drawKnockout(
+      pairRows.map((p) => p.id),
+      rng,
+    );
+  } catch (error) {
+    throw new DomainError((error as Error).message);
+  }
+  const third = withThirdPlace && !(draw.size === 4 && pairRows.length < 4);
+  await db().transaction(async (tx) => {
+    await tx.delete(matches).where(and(eq(matches.categoryId, categoryId), eq(matches.phase, "group")));
+    await tx.update(pairs).set({ groupId: null, seed: null }).where(eq(pairs.categoryId, categoryId));
+    await tx.delete(groups).where(eq(groups.categoryId, categoryId));
+    const ids = await createBracketStructure(tx, categoryId, draw.size, third);
+    await placeFirstRound(tx, ids, draw.games, (_id, fallback) => fallback);
+  });
+  const byes = draw.size - pairRows.length;
+  return `Chave de ${draw.size} sorteada com ${pairRows.length} duplas${byes ? ` (${byes} BYE)` : ""}.`;
 }
 
 /* ─── Jogos ────────────────────────────────────────────────────── */

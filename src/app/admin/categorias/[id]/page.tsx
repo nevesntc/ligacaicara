@@ -7,15 +7,19 @@ import { GamesAdminTab } from "@/components/admin/tabs/games-tab";
 import { GroupsAdminTab } from "@/components/admin/tabs/groups-tab";
 import { PairsAdminTab } from "@/components/admin/tabs/pairs-tab";
 import { PlacementsAdminTab } from "@/components/admin/tabs/placements-tab";
+import { SimulationPairsTab } from "@/components/admin/tabs/simulation-pairs-tab";
 import { ActionForm } from "@/components/ui/action-form";
 import { PillTabs } from "@/components/ui/pill-tabs";
 import { CategoryStatusBadge } from "@/components/ui/status-badge";
 import { SubmitButton } from "@/components/ui/submit-button";
 import { loadCategoryBoard } from "@/lib/services/board";
+import { listActiveAthletes } from "@/lib/services/accounts";
+import { getCategoryById } from "@/lib/services/catalog";
 import { listUnpairedRegistrations } from "@/lib/services/competition";
+import { getSimulationOf, listSimulationCandidates } from "@/lib/services/simulation";
 import { firstParam, withParams } from "@/lib/url";
 import { uuidSchema } from "@/lib/validation";
-import { deleteCategoryAction } from "../../actions";
+import { deleteCategoryAction, openSimulationAction } from "../../actions";
 
 export const metadata: Metadata = { title: "Categoria" };
 
@@ -35,30 +39,63 @@ export default async function AdminCategoryPage({ params, searchParams }: PagePr
   const board = await loadCategoryBoard(id);
   if (!board) notFound();
 
-  const tab = TABS.find((t) => t.key === firstParam(sp.aba))?.key ?? "duplas";
+  // Simulação interna: mesma tela e mesmas regras, mas com duplas de qualquer atleta cadastrado e sem página pública.
+  const realId = board.category.simulationOfId;
+  const isSimulation = !!realId;
+  const tabs = isSimulation ? TABS.filter((t) => t.key !== "config") : TABS;
+  const tab = tabs.find((t) => t.key === firstParam(sp.aba))?.key ?? "duplas";
   const path = `/admin/categorias/${id}`;
   const filters = { aba: tab, fase: firstParam(sp.fase), grupo: firstParam(sp.grupo) };
+  const [real, simulation] = await Promise.all([
+    realId ? getCategoryById(realId) : null,
+    isSimulation ? null : getSimulationOf(id),
+  ]);
 
   return (
     <div className="space-y-5">
+      {isSimulation && (
+        <div className="rounded-xl border-2 border-dashed border-amber-300/60 bg-amber-300/10 p-3 text-sm text-amber-100" role="status">
+          <b className="text-amber-300">SIMULAÇÃO</b> · Só o admin vê esta tela. Nada daqui aparece no site, nas inscrições ou nos pagamentos.
+          Use para testar o sorteio, a tabela e o mata-mata com qualquer atleta cadastrado.
+        </div>
+      )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <Link href="/admin" className="text-sm text-sky/70 hover:text-white">
-            ← Resumo
+          <Link href={real ? `/admin/categorias/${real.id}` : "/admin"} className="text-sm text-sky/70 hover:text-white">
+            {real ? "← Categoria oficial" : "← Resumo"}
           </Link>
-          <h1 className="display text-4xl text-white">{board.category.name}</h1>
+          <h1 className="display text-4xl text-white">
+            {board.category.name}
+            {isSimulation && <span className="text-amber-300"> · Simulação</span>}
+          </h1>
           <p className="flex items-center gap-2 text-sm text-sky/70">
-            <CategoryStatusBadge status={board.category.status} /> {board.pairs.length} duplas · {board.groups.length} grupos · {board.matches.length} jogos
+            {!isSimulation && <CategoryStatusBadge status={board.category.status} />} {board.pairs.length} duplas · {board.groups.length} grupos ·{" "}
+            {board.matches.length} jogos
           </p>
         </div>
-        <Link href={`/categoria/${board.category.slug}`} className="btn btn-ghost text-sm" target="_blank">
-          Ver página pública ↗
-        </Link>
+        {!isSimulation && (
+          <div className="flex flex-wrap gap-2">
+            <ActionForm action={openSimulationAction}>
+              <input type="hidden" name="categoryId" value={id} />
+              <SubmitButton className="btn btn-ghost border-amber-300/50 text-sm text-amber-200">
+                {simulation ? "Abrir simulação" : "Criar simulação"}
+              </SubmitButton>
+            </ActionForm>
+            <Link href={`/categoria/${board.category.slug}`} className="btn btn-ghost text-sm" target="_blank">
+              Ver página pública ↗
+            </Link>
+          </div>
+        )}
       </div>
 
-      <PillTabs label="Etapas da categoria" items={TABS.map((t) => ({ href: withParams(path, {}, { aba: t.key }), label: t.label, active: t.key === tab }))} />
+      <PillTabs label="Etapas da categoria" items={tabs.map((t) => ({ href: withParams(path, {}, { aba: t.key }), label: t.label, active: t.key === tab }))} />
 
-      {tab === "duplas" && <PairsAdminTab board={board} unpaired={await listUnpairedRegistrations(id)} />}
+      {tab === "duplas" &&
+        (isSimulation ? (
+          <SimulationPairsTab board={board} candidates={await listSimulationCandidates(id)} />
+        ) : (
+          <PairsAdminTab board={board} unpaired={await listUnpairedRegistrations(id)} athletes={await listActiveAthletes()} />
+        ))}
       {tab === "grupos" && <GroupsAdminTab board={board} />}
       {tab === "jogos" && <GamesAdminTab board={board} path={path} filters={filters} />}
       {tab === "chave" && <BracketTab board={board} />}

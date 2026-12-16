@@ -2,7 +2,7 @@ import { BracketView } from "@/components/tournament/bracket-view";
 import { ActionForm } from "@/components/ui/action-form";
 import { SubmitButton } from "@/components/ui/submit-button";
 import type { CategoryBoard } from "@/lib/services/board";
-import { fillBracketAction, generateBracketAction } from "@/app/admin/actions";
+import { drawKnockoutOnlyAction, fillBracketAction, generateBracketAction, generateKnockoutFromGroupsAction } from "@/app/admin/actions";
 import { Select } from "../fields";
 import { MatchEditor } from "../match-editor";
 
@@ -10,9 +10,55 @@ import { MatchEditor } from "../match-editor";
 export function BracketTab({ board }: { board: CategoryBoard }) {
   const knockout = board.matches.filter((m) => m.phase !== "group");
   const suggested = [16, 8, 4, 2].find((n) => n <= board.pairs.length) ?? 2;
+  const hasGroups = board.groups.length > 0;
+  const smallestGroup = Math.min(...board.standings.map((s) => s.rows.length));
+  const perGroupDefault = hasGroups ? Math.max(1, Math.min(2, smallestGroup, Math.floor(16 / board.groups.length))) : 2;
+  const confirmReplace = knockout.length ? "Isso apaga o mata-mata atual (e placares). Continuar?" : undefined;
 
   return (
     <div className="space-y-6">
+      <div className="grid gap-3 md:grid-cols-2">
+        <ActionForm action={generateKnockoutFromGroupsAction} className="card space-y-3 border-ball/40 p-4">
+          <input type="hidden" name="categoryId" value={board.category.id} />
+          <p className="font-bold text-white">Mata-mata pelos grupos</p>
+          <p className="text-sm text-sky/70">
+            Escolha quantos passam de cada grupo. O tamanho da chave é calculado sozinho; se não fechar 2, 4, 8 ou 16, os melhores 1ºs
+            colocados ganham BYE. Duplas do mesmo grupo não se cruzam na 1ª rodada.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm text-sky">
+              Classificados por grupo
+              <input className="input w-20 py-1.5" type="number" name="perGroup" min={1} max={8} defaultValue={perGroupDefault} required />
+            </label>
+            <label className="flex items-center gap-2 text-sm text-sky">
+              <input type="checkbox" name="thirdPlace" defaultChecked className="h-4 w-4 accent-ball" /> Disputa de 3º lugar
+            </label>
+          </div>
+          <SubmitButton className="btn btn-primary w-full" disabled={!hasGroups} confirm={confirmReplace}>
+            {hasGroups ? "Gerar mata-mata" : "Sorteie os grupos antes"}
+          </SubmitButton>
+        </ActionForm>
+        <ActionForm action={drawKnockoutOnlyAction} className="card space-y-3 p-4">
+          <input type="hidden" name="categoryId" value={board.category.id} />
+          <p className="font-bold text-white">Chave direta sorteada (sem grupos)</p>
+          <p className="text-sm text-sky/70">
+            Sorteia as {board.pairs.length} duplas direto no mata-mata (até 16). Quem sobra sem adversário ganha BYE e avança. Apaga a fase de
+            grupos, se houver.
+          </p>
+          <label className="flex items-center gap-2 text-sm text-sky">
+            <input type="checkbox" name="thirdPlace" defaultChecked className="h-4 w-4 accent-ball" /> Disputa de 3º lugar
+          </label>
+          <SubmitButton
+            className="btn btn-ghost w-full"
+            disabled={board.pairs.length < 2}
+            confirm={knockout.length || hasGroups ? "Isso apaga grupos, jogos e mata-mata atuais e sorteia a chave. Continuar?" : undefined}
+          >
+            Sortear chave
+          </SubmitButton>
+        </ActionForm>
+      </div>
+
+      <p className="text-xs font-semibold uppercase tracking-wide text-sky/50">Ou monte à mão</p>
       <div className="grid gap-3 md:grid-cols-2">
         <ActionForm action={generateBracketAction} className="card space-y-3 p-4">
           <input type="hidden" name="categoryId" value={board.category.id} />
@@ -41,10 +87,10 @@ export function BracketTab({ board }: { board: CategoryBoard }) {
           <input type="hidden" name="categoryId" value={board.category.id} />
           <p className="font-bold text-white">Preencher com os classificados</p>
           <p className="text-sm text-sky/70">
-            Usa a tabela atual dos grupos e cruza 1º contra último (ex.: A1 x B4, B2 x A3, B1 x A4, A2 x B3). Dá para trocar qualquer dupla
-            manualmente depois.
+            Usa a tabela atual dos grupos nas vagas da chave (ex.: 1º A x 2º B) e avança quem tem BYE. Recomeça o mata-mata do zero. Dá para
+            trocar qualquer dupla manualmente depois.
           </p>
-          <SubmitButton className="btn btn-ghost w-full" disabled={knockout.length === 0} confirm="Substituir as duplas da 1ª rodada do mata-mata?">
+          <SubmitButton className="btn btn-ghost w-full" disabled={knockout.length === 0} confirm="Recolocar os classificados e zerar os resultados do mata-mata?">
             Preencher
           </SubmitButton>
         </ActionForm>

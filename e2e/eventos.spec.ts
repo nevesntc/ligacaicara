@@ -117,18 +117,15 @@ test("admin não faz inscrição: é só organizador", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Conta de organizador" })).toBeVisible();
 });
 
-test("atleta ainda não pago pode entrar em dupla, marcado como não pago", async ({ page }) => {
+test("só atleta pago entra em dupla; admin dá baixa de quem pagou por fora", async ({ page }) => {
   await page.goto("/admin");
   await page.getByRole("link", { name: /Misto Iniciante/ }).click();
   await page.waitForURL(/\/admin\/categorias\//);
   const create = page.locator("form", { has: page.getByRole("button", { name: "Criar dupla" }) });
   const p1 = create.locator("select[name=player1RegistrationId]");
-  const unpaid = await p1.locator("option", { hasText: "NÃO PAGO" }).first().getAttribute("value");
-  expect(unpaid).toBeTruthy();
-  await p1.selectOption(unpaid!);
-  const paidOption = await create.locator("select[name=player2RegistrationId] option").filter({ hasNotText: "NÃO PAGO" }).nth(1).getAttribute("value");
-  await create.locator("select[name=player2RegistrationId]").selectOption(paidOption!);
-  await create.getByRole("button", { name: "Criar dupla" }).click();
-  await expectSaved(page, "Dupla criada.");
-  await expect(page.getByText("não pago", { exact: true }).first()).toBeVisible();
+  // Sofia Teste está inscrita mas não pagou: não aparece para formar dupla.
+  await expect(p1.locator("option", { hasText: "Sofia Teste" })).toHaveCount(0);
+  const row = page.locator("li", { hasText: "Sofia Teste" }).filter({ has: page.getByRole("button", { name: "Marcar pago" }) });
+  await row.getByRole("button", { name: "Marcar pago" }).click();
+  await expect(p1.locator("option", { hasText: "Sofia Teste" })).toHaveCount(1);
 });

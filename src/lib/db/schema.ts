@@ -105,6 +105,13 @@ export const categories = pgTable(
     maxPairs: integer("max_pairs"),
     registrationOpen: boolean("registration_open").notNull().default(true),
     sortOrder: integer("sort_order").notNull().default(0),
+    /**
+     * Simulação interna do admin: cópia escondida da categoria real, com duplas,
+     * grupos e jogos próprios. Nunca aparece no site nem recebe inscrição.
+     */
+    simulationOfId: uuid("simulation_of_id")
+      .unique()
+      .references((): AnyPgColumn => categories.id, { onDelete: "cascade" }),
     ...timestamps,
   },
   (t) => [index("categories_tournament_idx").on(t.tournamentId)],
@@ -202,6 +209,9 @@ export const pairs = pgTable(
     player2RegistrationId: uuid("player2_registration_id")
       .unique()
       .references(() => registrations.id, { onDelete: "set null" }),
+    /** Só na simulação: atletas cadastrados direto (sem inscrição nem pagamento). */
+    player1UserId: uuid("player1_user_id").references(() => users.id, { onDelete: "set null" }),
+    player2UserId: uuid("player2_user_id").references(() => users.id, { onDelete: "set null" }),
     /** Ajustes manuais da classificação final (sobrepõem o cálculo automático). */
     finalPositionOverride: integer("final_position_override"),
     finalLabelOverride: text("final_label_override"),

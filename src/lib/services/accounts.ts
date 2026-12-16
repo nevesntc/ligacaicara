@@ -40,6 +40,39 @@ export async function registerParticipant(input: {
 }
 
 /**
+ * Cadastro feito pelo admin no painel (ex.: atleta que pagou por fora ou que vai
+ * entrar numa simulação). É uma conta normal: a pessoa entra depois com o
+ * e-mail e a senha definidos aqui. O consentimento fica marcado como "via admin".
+ */
+export async function createAthleteByAdmin(input: { name: string; email: string; phone: string | null; password: string }): Promise<User> {
+  const email = normalizeEmail(input.email);
+  const [existing] = await db().select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+  if (existing) throw new DomainError("Já existe uma conta com este e-mail.");
+  const [user] = await db()
+    .insert(users)
+    .values({
+      name: input.name.trim(),
+      email,
+      phone: input.phone?.trim() || null,
+      passwordHash: await hashPassword(input.password),
+      role: "participant",
+      lgpdConsentAt: new Date(),
+      lgpdConsentVersion: `${LGPD_CONSENT_VERSION}-via-admin`,
+    })
+    .returning();
+  return user;
+}
+
+/** Atletas que podem entrar numa inscrição ou dupla (contas ativas, sem organizadores). */
+export async function listActiveAthletes(): Promise<{ id: string; name: string; email: string }[]> {
+  return db()
+    .select({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .where(and(eq(users.role, "participant"), ne(users.passwordHash, "disabled")))
+    .orderBy(asc(users.name));
+}
+
+/**
  * Confere e-mail e senha. Bloqueia a conta por alguns minutos após várias falhas.
  * A mensagem de erro é sempre a mesma para não revelar quais e-mails existem.
  */

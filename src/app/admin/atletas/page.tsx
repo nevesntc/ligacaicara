@@ -6,7 +6,7 @@ import { photoUrl } from "@/lib/domain/image";
 import { formatDateTime } from "@/lib/format";
 import { listAthletesForAdmin } from "@/lib/services/accounts";
 import { firstParam } from "@/lib/url";
-import { removeAthleteAction } from "../actions";
+import { createAthleteAction, removeAthleteAction } from "../actions";
 
 export const metadata: Metadata = { title: "Atletas" };
 
@@ -19,6 +19,40 @@ export default async function AdminAthletesPage({ searchParams }: PageProps<"/ad
   return (
     <div className="space-y-5">
       <h1 className="display text-4xl text-white">Atletas</h1>
+      <details className="card p-4" open={athletes.length === 0 && !busca}>
+        <summary className="cursor-pointer font-bold text-white">+ Cadastrar atleta</summary>
+        <ActionForm action={createAthleteAction} className="mt-3 grid gap-3 sm:grid-cols-2">
+          <p className="text-sm text-sky/70 sm:col-span-2">
+            Cria uma conta normal, com os mesmos dados do cadastro do site. A pessoa entra depois com este e-mail e a senha que você definir (ela
+            pode trocar a senha em Minha conta). Para colocar no torneio, use “Inscrever atleta” na aba Duplas da categoria.
+          </p>
+          <label className="space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-wide text-sky/70">Nome completo</span>
+            <input className="input" name="name" required minLength={3} maxLength={80} autoComplete="off" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-wide text-sky/70">E-mail</span>
+            <input className="input" type="email" name="email" required maxLength={160} autoComplete="off" />
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-wide text-sky/70">Telefone (opcional)</span>
+            <input className="input" type="tel" name="phone" maxLength={20} placeholder="(12) 99999-9999" autoComplete="off" />
+          </label>
+          <span className="hidden sm:block" />
+          <label className="space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-wide text-sky/70">Senha inicial</span>
+            <input className="input" type="password" name="password" required minLength={8} autoComplete="new-password" />
+            <span className="block text-xs text-sky/50">Mínimo 8 caracteres, com letras e números.</span>
+          </label>
+          <label className="space-y-1">
+            <span className="text-xs font-semibold uppercase tracking-wide text-sky/70">Confirmar senha</span>
+            <input className="input" type="password" name="confirmPassword" required minLength={8} autoComplete="new-password" />
+          </label>
+          <div className="sm:col-span-2">
+            <SubmitButton className="btn btn-primary w-full">Cadastrar atleta</SubmitButton>
+          </div>
+        </ActionForm>
+      </details>
       <form className="flex gap-2" role="search">
         <input className="input flex-1" name="busca" defaultValue={busca} placeholder="Buscar por nome ou e-mail" aria-label="Buscar atleta" />
         <button className="btn btn-primary">Buscar</button>
